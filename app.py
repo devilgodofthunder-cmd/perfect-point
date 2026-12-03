@@ -54,7 +54,8 @@ def _render_pantalla_acceso():
     with col_centro:
         with st.container(border=True):
             st.subheader("🔐 Iniciar Sesión o Activar Demo Gratuita")
-            st.caption("Ingresa tu usuario y correo electrónico. Si es tu primera vez, obtendrás **3 días de prueba gratuita** con acceso completo.")
+            st.caption("Ingresa tu usuario y correo electrónico. Si es tu primera vez, "
+                "obtendrás **12 días de prueba gratuita** con acceso completo.")
 
             with st.form("form_login_saas"):
                 nombre_in = st.text_input("Nombre de Usuario o Agencia:", placeholder="Ej. Luis González / Point Grid")

@@ -13,7 +13,8 @@ CARPETA_USUARIOS.mkdir(exist_ok=True)
 ARCHIVO_CUENTAS = CARPETA_USUARIOS / "registro_cuentas.json"
 ARCHIVO_LEGACY = BASE_DIR / "datos_marketing.json"
 
-DIAS_DEMO_DEFAULT = 3
+DIAS_DEMO_DEFAULT = 12
+CORREO_ADMIN_PRINCIPAL = "contacto@pointgridmx.com"
 
 DATOS_POR_DEFECTO = {
     "gemini_api_key": "",
@@ -40,7 +41,7 @@ def obtener_api_key_servidor() -> str:
 
 
 def obtener_admin_emails() -> list[str]:
-    """Lee correos administradores desde st.secrets['ADMIN_EMAILS'] (separados por coma)."""
+    """Lee correos administradores desde st.secrets['ADMIN_EMAILS'] o entorno, incluyendo al admin principal."""
     raw = ""
     try:
         if "ADMIN_EMAILS" in st.secrets:
@@ -49,7 +50,12 @@ def obtener_admin_emails() -> list[str]:
         pass
     if not raw:
         raw = os.getenv("ADMIN_EMAILS", "")
-    return [e.strip().lower() for e in raw.split(",") if e.strip()]
+
+    correos = {CORREO_ADMIN_PRINCIPAL.strip().lower()}
+    for e in raw.split(","):
+        if e.strip():
+            correos.add(e.strip().lower())
+    return list(correos)
 
 
 def generar_user_id(email: str) -> str:
@@ -160,9 +166,13 @@ def verificar_estado_suscripcion(user_id: str) -> dict:
     if not info:
         return {"acceso_permitido": False, "motivo": "Cuenta no encontrada", "dias_restantes": 0, "info": {}}
 
-    email_norm = info.get("email", "").lower()
+email_norm = info.get("email", "").lower()
     if email_norm in obtener_admin_emails() or info.get("plan") == "admin":
-        return {"acceso_permitido": True, "motivo": "Administrador", "dias_restantes": 999, "info": info}
+        info["plan"] = "admin"
+        info["estatus"] = "activo"
+        return {"acceso_permitido": True, "motivo": "Administrador", "dias_restantes": 9999, "info": info}
+    
+    
 
     if info.get("estatus") == "suspendido":
         return {"acceso_permitido": False, "motivo": "Cuenta suspendida por administración", "dias_restantes": 0, "info": info}
