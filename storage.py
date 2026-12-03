@@ -166,13 +166,11 @@ def verificar_estado_suscripcion(user_id: str) -> dict:
     if not info:
         return {"acceso_permitido": False, "motivo": "Cuenta no encontrada", "dias_restantes": 0, "info": {}}
 
-email_norm = info.get("email", "").lower()
+    email_norm = info.get("email", "").lower()
     if email_norm in obtener_admin_emails() or info.get("plan") == "admin":
         info["plan"] = "admin"
         info["estatus"] = "activo"
         return {"acceso_permitido": True, "motivo": "Administrador", "dias_restantes": 9999, "info": info}
-    
-    
 
     if info.get("estatus") == "suspendido":
         return {"acceso_permitido": False, "motivo": "Cuenta suspendida por administración", "dias_restantes": 0, "info": info}
