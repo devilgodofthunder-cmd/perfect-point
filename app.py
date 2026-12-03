@@ -28,6 +28,17 @@ def _email_valido(correo: str) -> bool:
     return bool(re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", str(correo).strip()))
 
 
+def _asegurar_estructura_marcas(db: dict) -> dict:
+    if not isinstance(db, dict):
+        db = {}
+    if not isinstance(db.get("marcas"), dict) or not db["marcas"]:
+        db["marcas"] = {"Mi Marca": {"grupo": "General", "enlace": ""}}
+    lista = list(db["marcas"].keys())
+    if db.get("marca_activa") not in lista:
+        db["marca_activa"] = lista[0]
+    return db
+
+
 def _render_pantalla_acceso():
     st.markdown("""
     <style>
@@ -54,13 +65,15 @@ def _render_pantalla_acceso():
     with col_centro:
         with st.container(border=True):
             st.subheader("🔐 Iniciar Sesión o Activar Demo Gratuita")
-            st.caption("Ingresa tu usuario y correo electrónico. Si es tu primera vez, "
-                "obtendrás **12 días de prueba gratuita** con acceso completo.")
+            st.caption(
+                "Ingresa tu usuario y correo electrónico. Si es tu primera vez, "
+                "obtendrás **12 días de prueba gratuita** con acceso completo."
+            )
 
             with st.form("form_login_saas"):
                 nombre_in = st.text_input("Nombre de Usuario o Agencia:", placeholder="Ej. Luis González / Point Grid")
                 email_in = st.text_input("Correo Electrónico:", placeholder="tucorreo@empresa.com")
-                submit_btn = st.form_submit_button("Ingresar a la Plataforma", type="primary", width="stretch")
+                submit_btn = st.form_submit_button("Ingresar a la Plataforma", type="primary", use_container_width=True)
 
                 if submit_btn:
                     if not nombre_in.strip():
@@ -91,18 +104,18 @@ def _render_pantalla_bloqueo(estado_sub: dict):
             Tu tiempo de prueba gratuita ha concluido y el acceso a los módulos se encuentra pausado temporalmente hasta confirmar la activación de tu plan.
 
             ### 💳 ¿Cómo reactivar tu cuenta inmediatamente?
-            1. Realiza el pago de tu suscripción mensual o anual.
-            2. Envía tu comprobante junto con tu correo registrado (**`{info.get('email', '')}`**) por WhatsApp o correo electrónico.
-            3. En cuanto se confirme el cobro, tu acceso quedará habilitado con toda tu información intacta.
+1. Realiza el pago de tu suscripción mensual o anual.
+2. Envía tu comprobante junto con tu correo registrado (**`{info.get('email', '')}`**) por WhatsApp o correo electrónico.
+3. En cuanto se confirme el cobro, tu acceso quedará habilitado con toda tu información intacta.
             """)
 
             c1, c2 = st.columns(2)
-            c1.link_button("📲 Enviar Comprobante por WhatsApp", "https://wa.me/525667462837", width="stretch")
-            if c2.button("🔄 Ya pagué, verificar acceso", type="primary", width="stretch"):
+            c1.link_button("📲 Enviar Comprobante por WhatsApp", "https://wa.me/525667462837", use_container_width=True)
+            if c2.button("🔄 Ya pagué, verificar acceso", type="primary", use_container_width=True):
                 st.rerun()
 
             st.markdown("---")
-            if st.button("🚪 Cerrar sesión / Cambiar cuenta", width="stretch"):
+            if st.button("🚪 Cerrar sesión / Cambiar cuenta", use_container_width=True):
                 for k in ["auth_user_id", "auth_user_key", "auth_user_name", "auth_user_email", "db"]:
                     st.session_state.pop(k, None)
                 st.rerun()
@@ -115,15 +128,17 @@ if "auth_user_id" not in st.session_state:
     _render_pantalla_acceso()
     st.stop()
 
-estado_suscripcion = verificar_estado_suscripcion(st.session_state["auth_user_id"])
+uid_actual = st.session_state["auth_user_id"]
+estado_suscripcion = verificar_estado_suscripcion(uid_actual)
 if not estado_suscripcion["acceso_permitido"]:
     _render_pantalla_bloqueo(estado_suscripcion)
     st.stop()
 
 # Cargar base de datos aislada del usuario autenticado
 if "db" not in st.session_state:
-    st.session_state.db = cargar_datos(st.session_state["auth_user_id"])
+    st.session_state.db = cargar_datos(uid_actual)
 
+st.session_state.db = _asegurar_estructura_marcas(st.session_state.db)
 db = st.session_state.db
 info_usuario = estado_suscripcion["info"]
 es_admin = info_usuario.get("email", "").lower() in obtener_admin_emails() or info_usuario.get("plan") == "admin"
@@ -153,7 +168,7 @@ with st.sidebar:
         dias_r = estado_suscripcion["dias_restantes"]
         st.info(f"✅ **Plan Activo:** {dias_r} día(s) vigentes.")
 
-    if st.button("🚪 Cerrar Sesión", width="stretch"):
+    if st.button("🚪 Cerrar Sesión", use_container_width=True):
         for k in ["auth_user_id", "auth_user_key", "auth_user_name", "auth_user_email", "db"]:
             st.session_state.pop(k, None)
         st.rerun()
@@ -167,11 +182,7 @@ with st.sidebar:
 
     # Selector de Marca Activa
     st.markdown("### 🏢 Marca Activa")
-    lista_marcas = list(db.get("marcas", {}).keys())
-    if not lista_marcas:
-        db["marcas"] = {"Mi Marca": {"grupo": "General", "enlace": ""}}
-        lista_marcas = ["Mi Marca"]
-
+    lista_marcas = list(db["marcas"].keys())
     marca_actual = db.get("marca_activa", lista_marcas[0])
     if marca_actual not in lista_marcas:
         marca_actual = lista_marcas[0]
@@ -183,27 +194,27 @@ with st.sidebar:
         index=lista_marcas.index(marca_actual),
         label_visibility="collapsed"
     )
-    if marca_sel != db["marca_activa"]:
+    if marca_sel != db.get("marca_activa"):
         db["marca_activa"] = marca_sel
-        guardar_datos(db)
+        guardar_datos(db, user_id=uid_actual)
         st.rerun()
 
     with st.expander("➕ Agregar o Gestionar Marcas"):
         nueva_m = st.text_input("Nombre de la nueva marca:", placeholder="Ej. Punto Verde MX")
         nuevo_g = st.text_input("Giro / Grupo:", placeholder="Ej. Automotriz / Restaurante")
-        if st.button("Agregar Marca", width="stretch"):
+        if st.button("Agregar Marca", use_container_width=True):
             if nueva_m.strip() and nueva_m.strip() not in db["marcas"]:
                 db["marcas"][nueva_m.strip()] = {"grupo": nuevo_g.strip() or "General", "enlace": ""}
                 db["marca_activa"] = nueva_m.strip()
-                guardar_datos(db)
+                guardar_datos(db, user_id=uid_actual)
                 st.rerun()
 
         if len(lista_marcas) > 1:
             m_borrar = st.selectbox("Eliminar marca:", ["Seleccionar..."] + lista_marcas)
-            if m_borrar != "Seleccionar..." and st.button("🗑️ Eliminar Marca Seleccionada", width="stretch"):
+            if m_borrar != "Seleccionar..." and st.button("🗑️ Eliminar Marca Seleccionada", use_container_width=True):
                 del db["marcas"][m_borrar]
                 db["marca_activa"] = list(db["marcas"].keys())[0]
-                guardar_datos(db)
+                guardar_datos(db, user_id=uid_actual)
                 st.rerun()
 
     st.markdown("---")
@@ -258,10 +269,10 @@ elif modulo_sel.startswith("👑") and es_admin:
                 with c4:
                     if u_data.get("email", "").lower() not in obtener_admin_emails():
                         b_act, b_sus = st.columns(2)
-                        if b_act.button("✅ +30 días", key=f"act30_{uid_item}", width="stretch"):
+                        if b_act.button("✅ +30 días", key=f"act30_{uid_item}", use_container_width=True):
                             actualizar_suscripcion_usuario(uid_item, "pagado", 30, "activo", "Pago mensual confirmado")
                             st.success("Activado por 30 días")
                             st.rerun()
-                        if b_sus.button("⛔ Pausar", key=f"sus_{uid_item}", width="stretch"):
+                        if b_sus.button("⛔ Pausar", key=f"sus_{uid_item}", use_container_width=True):
                             actualizar_suscripcion_usuario(uid_item, u_data.get("plan", "demo"), 0, "suspendido", "Pausado por admin")
                             st.rerun()
