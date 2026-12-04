@@ -7,6 +7,7 @@ def render_seccion_admin_cuentas(
     guardar_cuenta_fn,
     archivo_cuentas,
     max_usuarios_basico,
+    super_admin_correo="",
 ):
     ocultar_priv = st.session_state.ocultar_info_sensible
     st.markdown("### 🔐 Admin de Cuentas, Usuarios y Pruebas")
@@ -21,6 +22,9 @@ def render_seccion_admin_cuentas(
         lim_actual = cta.get("limite_usuarios", max_usuarios_basico)
         lim_texto = "Ilimitado" if lim_actual is None else str(lim_actual)
         correo_admin_txt = "••••••@••••••" if ocultar_priv else cta.get("admin_correo", "")
+        es_cta_super = id_cta == "cta-super-admin-equipo" or (
+            super_admin_correo and cta.get("admin_correo", "").strip().lower() == super_admin_correo.lower()
+        )
 
         with st.container(border=True):
             h1, h2 = st.columns([3.2, 1.2])
@@ -34,11 +38,13 @@ def render_seccion_admin_cuentas(
                     f"Actualizado: {cta.get('actualizado')}"
                 )
             with h2:
-                if st.button("🗑️ Borrar cuenta", key=f"mod_ask_del_cta_{id_cta}_{idx_c}", use_container_width=True):
+                if es_cta_super:
+                    st.caption("🔒 Protegida")
+                elif st.button("🗑️ Borrar cuenta", key=f"mod_ask_del_cta_{id_cta}_{idx_c}", use_container_width=True):
                     st.session_state.confirmar_borrado_id = f"CTA::{id_cta}"
                     st.rerun()
 
-            if st.session_state.confirmar_borrado_id == f"CTA::{id_cta}":
+            if not es_cta_super and st.session_state.confirmar_borrado_id == f"CTA::{id_cta}":
                 st.warning(
                     f"⚠️ **¿Estás seguro que quieres borrarlo?** Se eliminará la cuenta **{cta.get('admin_nombre')}** "
                     "y todos sus usuarios asociados de forma permanente."
@@ -76,15 +82,20 @@ def render_seccion_admin_cuentas(
                 for idx_u, usr in enumerate(list(usuarios_cta)):
                     u_id = usr.get("id", f"u-{idx_u}")
                     correo_u_txt = "••••••@••••••" if ocultar_priv else usr.get("correo", "")
+                    es_usr_super = usr.get("rol") == "Superadministrador" or (
+                        super_admin_correo and usr.get("correo", "").strip().lower() == super_admin_correo.lower()
+                    )
                     u_col1, u_col2 = st.columns([3.2, 1.2])
                     with u_col1:
                         st.write(f"• **{usr.get('nombre')}** (`{correo_u_txt}`) — *{usr.get('rol')}*")
                     with u_col2:
-                        if st.button("🗑️ Borrar usuario", key=f"mod_ask_del_usr_{id_cta}_{u_id}_{idx_u}", use_container_width=True):
+                        if es_usr_super:
+                            st.caption("🔒 Superadmin")
+                        elif st.button("🗑️ Borrar usuario", key=f"mod_ask_del_usr_{id_cta}_{u_id}_{idx_u}", use_container_width=True):
                             st.session_state.confirmar_borrado_id = f"USR::{id_cta}::{u_id}"
                             st.rerun()
 
-                    if st.session_state.confirmar_borrado_id == f"USR::{id_cta}::{u_id}":
+                    if not es_usr_super and st.session_state.confirmar_borrado_id == f"USR::{id_cta}::{u_id}":
                         st.warning(
                             f"⚠️ **¿Estás seguro que quieres borrarlo?** El usuario **{usr.get('nombre')}** "
                             f"(`{correo_u_txt}`) perderá el acceso."

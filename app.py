@@ -5,11 +5,9 @@ import urllib.parse
 from datetime import datetime
 import streamlit as st
 import streamlit.components.v1 as components
+
 from admin_cuentas import render_seccion_admin_cuentas
 from equipo_permisos import render_seccion_equipo_permisos
-from videollamada_equipo import render_sala_videollamada_equipo
-
-
 
 st.set_page_config(
     page_title="PERFECT POINT | Point Grid Media Agency",
@@ -62,8 +60,40 @@ FUNCIONES_COLOR = {
 BENEFICIOS_DISPONIBLES = [
     "IA CRM ilimitada",
     "Alertas en PC en tiempo real",
-    "Videollamada interna activa",
     "Exportación y reportes rápidos",
+]
+
+PASOS_GUIA_3D = [
+    {
+        "titulo": "Paso 1 • API Key de IA para tu CRM",
+        "texto": "anexa la api key de tu inteligencia artificial para integrarla a nuestro crm y te ayude a las funciones con IA",
+        "flecha": "↙",
+        "zona": "Panel izquierdo: Token IA (Gemini)",
+    },
+    {
+        "titulo": "Paso 2 • Recordatorios, Avisos o Urgencias",
+        "texto": "crea recordatorios, avisos o urgencias te llegara una notificacion a modo recordatorio puedes crear las que sean",
+        "flecha": "↘",
+        "zona": "Panel derecho: Alertas y Recordatorios",
+    },
+    {
+        "titulo": "Paso 3 • Navega entre Funciones",
+        "texto": "navega entre las funciones, crea presupuestos, brief para tus eventos, revisa resultados de tus campañas y mas",
+        "flecha": "↓",
+        "zona": "Centro: Información Principal y Funciones",
+    },
+    {
+        "titulo": "Paso 4 • Videollamada Interna de Equipo",
+        "texto": "crea una videollamada con tu equipo de trabajo exclusivo de nuestro app",
+        "flecha": "↑",
+        "zona": "Barra superior: Espacio de equipo de trabajo",
+    },
+    {
+        "titulo": "Paso 5 • Fondos y Gestión desde tu Perfil",
+        "texto": "personaliza tu fondos - y en el apartado donde dice el nombre del perfil ahi hay que sumar que puede gestionar los perfiles para darles beneficios u ocultar cierta informacion",
+        "flecha": "↖",
+        "zona": "Arriba: Fondos y apartado de nombre del perfil",
+    },
 ]
 
 
@@ -223,14 +253,11 @@ def inicializar_estado_limpio_por_sesion():
     if "confirmar_borrar_marca" not in st.session_state:
         st.session_state.confirmar_borrar_marca = False
 
-    if "sala_equipo_abierta" not in st.session_state:
-        st.session_state.sala_equipo_abierta = False
-
-    if "codigo_sala_equipo" not in st.session_state:
-        st.session_state.codigo_sala_equipo = "PP-EQUIPO-INTERNO"
-
     if "guia_holo_3d_abierta" not in st.session_state:
         st.session_state.guia_holo_3d_abierta = False
+
+    if "paso_guia_3d" not in st.session_state:
+        st.session_state.paso_guia_3d = 0
 
     if "panel_perfil_beneficios_abierto" not in st.session_state:
         st.session_state.panel_perfil_beneficios_abierto = False
@@ -454,7 +481,7 @@ def aplicar_estilos_app_activa(tema, fondo_clave):
     border: 1px solid {borde_suave};
     border-radius: 14px;
     padding: 14px 16px;
-    margin-bottom: 12px;
+    margin-bottom: 10px;
 }}
 .pp-netflix-avatar {{
     width: 44px;
@@ -469,36 +496,21 @@ def aplicar_estilos_app_activa(tema, fondo_clave):
     font-size: 1.15rem;
     flex-shrink: 0;
 }}
-.pp-holo-stage {{
-    position: relative;
-    background:
-        linear-gradient(rgba(16, 245, 210, 0.08) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(16, 245, 210, 0.08) 1px, transparent 1px),
-        radial-gradient(circle at 50% 0%, rgba(16, 245, 210, 0.20), rgba(5, 14, 15, 0.96) 72%);
-    background-size: 28px 28px, 28px 28px, 100% 100%;
-    border: 1px solid rgba(16, 245, 210, 0.55);
+.pp-holo-bubble {{
+    background: linear-gradient(145deg, rgba(6, 24, 38, 0.96), rgba(9, 44, 56, 0.92));
+    border: 2px solid #38bdf8;
     border-radius: 18px;
-    padding: 20px 22px;
-    margin-bottom: 16px;
-    box-shadow: 0 0 28px rgba(16, 245, 210, 0.18), inset 0 0 24px rgba(16, 245, 210, 0.08);
-    transform: perspective(900px) rotateX(2deg);
+    padding: 18px 22px;
+    margin-bottom: 12px;
+    box-shadow: 0 0 24px rgba(56, 189, 248, 0.45), 0 0 42px rgba(16, 245, 210, 0.22);
+    transform: perspective(800px) rotateX(2deg);
 }}
-.pp-holo-node {{
-    background: rgba(8, 22, 23, 0.88);
-    border: 1px solid rgba(16, 245, 210, 0.45);
-    border-left: 4px solid #10f5d2;
-    border-radius: 12px;
-    padding: 12px 14px;
-    margin-bottom: 10px;
-    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45), 0 0 12px rgba(16, 245, 210, 0.14);
-}}
-.pp-holo-arrow {{
-    display: inline-block;
-    color: #10f5d2;
+.pp-holo-arrow-big {{
+    font-size: 2.1rem;
     font-weight: 900;
-    font-size: 1.15rem;
-    text-shadow: 0 0 10px rgba(16, 245, 210, 0.85);
-    margin-right: 6px;
+    color: #38bdf8;
+    text-shadow: 0 0 14px rgba(56, 189, 248, 0.95), 0 0 24px rgba(16, 245, 210, 0.65);
+    line-height: 1;
 }}
 .pp-alerta-card {{
     background: {bg_card};
@@ -572,89 +584,50 @@ def render_guia_holograma_3d():
     if not st.session_state.guia_holo_3d_abierta:
         return
 
+    idx = max(0, min(len(PASOS_GUIA_3D) - 1, int(st.session_state.paso_guia_3d)))
+    paso = PASOS_GUIA_3D[idx]
+
     st.markdown(
-        """<div class="pp-holo-stage">
-<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        f"""<div class="pp-holo-bubble">
+<div style="display:flex; justify-content:space-between; align-items:center; gap:12px;">
 <div>
-<span style="font-size:0.74rem; font-weight:800; letter-spacing:1.6px; color:#10f5d2; text-transform:uppercase;">
-HOLOGRAMA INTERACTIVO 3D • NAVEGACIÓN PERFECT POINT
-</span>
-<h3 style="margin:2px 0 0 0; color:#ffffff; font-weight:900;">Guía Visual de Funciones y Flujo</h3>
+<div style="font-size:0.78rem; font-weight:800; letter-spacing:1.4px; color:#38bdf8; text-transform:uppercase;">
+{paso["titulo"]} ({idx + 1}/{len(PASOS_GUIA_3D)}) • {paso["zona"]}
 </div>
-<span style="padding:4px 10px; border-radius:999px; border:1px solid rgba(16,245,210,0.5); color:#10f5d2; font-size:0.76rem; font-weight:700;">
-MODO HOLOGRAMA ACTIVO
-</span>
+<div style="font-size:1.05rem; font-weight:700; color:#ffffff; margin-top:6px;">
+“{paso["texto"]}”
+</div>
+</div>
+<div class="pp-holo-arrow-big">{paso["flecha"]}</div>
+</div>
 </div>""",
         unsafe_allow_html=True,
     )
 
-    g1, g2, g3 = st.columns(3)
-    with g1:
-        st.markdown(
-            """<div class="pp-holo-node">
-<div><span class="pp-holo-arrow">↙</span><b>API Key de IA para CRM</b></div>
-<div style="font-size:0.84rem; color:#cbd5e1; margin-top:4px;">
-Anexa tu API Key en <b>Configuración</b> para integrarla a tu CRM y apoyar funciones de creación y análisis con IA.
-</div>
-</div>
-<div class="pp-holo-node">
-<div><span class="pp-holo-arrow">↙</span><b>Personaliza Fondos y Beneficios</b></div>
-<div style="font-size:0.84rem; color:#cbd5e1; margin-top:4px;">
-Cambia entre <b>Negro sólido</b> o fondos personalizados, ajusta tema y administra beneficios o privacidad desde tu perfil.
-</div>
-</div>""",
-            unsafe_allow_html=True,
-        )
-
-    with g2:
-        st.markdown(
-            """<div class="pp-holo-node">
-<div><span class="pp-holo-arrow">↓</span><b>Navega entre Funciones</b></div>
-<div style="font-size:0.84rem; color:#cbd5e1; margin-top:4px;">
-Salta entre <b>presupuestos</b>, <b>creacion de contenido</b>, <b>creativos</b>, <b>eventos</b>, <b>dashboards</b> y <b>almacen creativo</b>.
-</div>
-</div>
-<div class="pp-holo-node">
-<div><span class="pp-holo-arrow">↓</span><b>Presupuestos, Briefs y Resultados</b></div>
-<div style="font-size:0.84rem; color:#cbd5e1; margin-top:4px;">
-Arma presupuestos, prepara briefs de eventos y revisa resultados de tus campañas de forma centralizada por marca.
-</div>
-</div>""",
-            unsafe_allow_html=True,
-        )
-
-    with g3:
-        st.markdown(
-            """<div class="pp-holo-node">
-<div><span class="pp-holo-arrow">↘</span><b>Recordatorios, Avisos o Urgencias</b></div>
-<div style="font-size:0.84rem; color:#cbd5e1; margin-top:4px;">
-Crea tantas alertas como necesites con foquito verde, amarillo o rojo y recibe notificación de recordatorio en tu PC.
-</div>
-</div>
-<div class="pp-holo-node">
-<div><span class="pp-holo-arrow">↑</span><b>Videollamada Interna de Equipo</b></div>
-<div style="font-size:0.84rem; color:#cbd5e1; margin-top:4px;">
-Abre <b>📹 Sala Equipo</b> arriba para lanzar videollamadas internas de tu equipo sin límite de demostración embebida.
-</div>
-</div>""",
-            unsafe_allow_html=True,
-        )
-
-    if st.button("Cerrar Guía Holograma 3D", key="btn_cerrar_guia_holo"):
-        st.session_state.guia_holo_3d_abierta = False
-        u_act = st.session_state.usuario_activo
-        if u_act:
-            u_act["guia_vista"] = True
-            if not st.session_state.es_super_admin_plataforma and st.session_state.id_cuenta_activa:
-                cta = obtener_cuenta_por_id(st.session_state.id_cuenta_activa)
-                if cta:
-                    for mu in cta.get("usuarios", []):
-                        if mu.get("id") == u_act.get("id"):
-                            mu["guia_vista"] = True
-                    guardar_cuenta_actualizada(cta)
-        st.rerun()
-
-    st.markdown("</div>", unsafe_allow_html=True)
+    b_atras, b_sig, b_cerrar = st.columns([1.2, 1.2, 1.2])
+    with b_atras:
+        if st.button("⬅️ Atrás", key="btn_guia_atras", disabled=(idx == 0), use_container_width=True):
+            st.session_state.paso_guia_3d = max(0, idx - 1)
+            st.rerun()
+    with b_sig:
+        if st.button("Siguiente ➡️", key="btn_guia_siguiente", disabled=(idx == len(PASOS_GUIA_3D) - 1), use_container_width=True):
+            st.session_state.paso_guia_3d = min(len(PASOS_GUIA_3D) - 1, idx + 1)
+            st.rerun()
+    with b_cerrar:
+        if st.button("✖ Cerrar Guía", key="btn_cerrar_guia_holo", use_container_width=True):
+            st.session_state.guia_holo_3d_abierta = False
+            st.session_state.paso_guia_3d = 0
+            u_act = st.session_state.usuario_activo
+            if u_act:
+                u_act["guia_vista"] = True
+                if not st.session_state.es_super_admin_plataforma and st.session_state.id_cuenta_activa:
+                    cta = obtener_cuenta_por_id(st.session_state.id_cuenta_activa)
+                    if cta:
+                        for mu in cta.get("usuarios", []):
+                            if mu.get("id") == u_act.get("id"):
+                                mu["guia_vista"] = True
+                        guardar_cuenta_actualizada(cta)
+            st.rerun()
 
 
 def render_portada_acceso_directo():
@@ -683,7 +656,9 @@ def render_portada_acceso_directo():
                             st.session_state.es_super_admin_plataforma = es_sa
                             st.session_state.beneficios_activos = list(usr_ok.get("beneficios", BENEFICIOS_DISPONIBLES))
                             st.session_state.ocultar_info_sensible = bool(usr_ok.get("ocultar_sensible", False))
-                            st.session_state.guia_holo_3d_abierta = not bool(usr_ok.get("guia_vista", True))
+                            es_nuevo_sin_guia = not bool(usr_ok.get("guia_vista", True))
+                            st.session_state.guia_holo_3d_abierta = es_nuevo_sin_guia
+                            st.session_state.paso_guia_3d = 0
                             permitidos = obtener_secciones_usuario(usr_ok, es_sa)
                             st.session_state.seccion_activa = permitidos[0] if permitidos else FUNCIONES_BASE[0]
                             st.rerun()
@@ -751,6 +726,7 @@ def render_portada_acceso_directo():
                             st.session_state.beneficios_activos = list(BENEFICIOS_DISPONIBLES)
                             st.session_state.ocultar_info_sensible = False
                             st.session_state.guia_holo_3d_abierta = True
+                            st.session_state.paso_guia_3d = 0
                             st.session_state.seccion_activa = FUNCIONES_BASE[0]
                             st.rerun()
 
@@ -805,12 +781,12 @@ def render_barra_funciones_horizontal(secciones_permitidas):
 
 
 def render_topbar_usuario_y_fondos():
-    c_izq, c_der = st.columns([2.0, 4.1])
+    c_izq, c_der = st.columns([2.2, 3.6])
 
     with c_izq:
         u = st.session_state.usuario_activo
         fa_icon = ICONOS_MARKETING.get(u.get("icono", ""), "fa-user-check")
-        p_col, b_col = st.columns([2.35, 1.45])
+        p_col, b_col = st.columns([2.7, 0.9])
         with p_col:
             pill_html = f"""<div class="pp-user-pill">
 <i class="fa-solid {fa_icon}"></i>
@@ -819,12 +795,12 @@ def render_topbar_usuario_y_fondos():
 </div>"""
             st.markdown(pill_html, unsafe_allow_html=True)
         with b_col:
-            if st.button("🎁 Beneficios", key="btn_toggle_perfil_priv", use_container_width=True):
+            if st.button("⚙️", key="btn_toggle_perfil_priv", help="Gestionar perfiles, beneficios y ocultar información", use_container_width=True):
                 st.session_state.panel_perfil_beneficios_abierto = not st.session_state.panel_perfil_beneficios_abierto
                 st.rerun()
 
     with c_der:
-        s1, s2, s3, s4, s5, s6 = st.columns([0.9, 1.25, 1.0, 1.0, 1.0, 0.85])
+        s1, s2, s3, s4, s5 = st.columns([0.95, 1.35, 1.05, 1.05, 0.9])
         with s1:
             nuevo_tema = st.selectbox(
                 "Modo",
@@ -852,58 +828,54 @@ def render_topbar_usuario_y_fondos():
         with s3:
             if st.button("✨ Guía 3D", key="btn_toggle_guia_3d", use_container_width=True):
                 st.session_state.guia_holo_3d_abierta = not st.session_state.guia_holo_3d_abierta
+                st.session_state.paso_guia_3d = 0
                 st.rerun()
         with s4:
-            etiqueta_sala = "Cerrar Sala" if st.session_state.sala_equipo_abierta else "📹 Sala Equipo"
-            if st.button(etiqueta_sala, key="btn_toggle_sala_equipo", use_container_width=True):
-                st.session_state.sala_equipo_abierta = not st.session_state.sala_equipo_abierta
-                st.rerun()
-        with s5:
             st.link_button("💬 Soporte WA", url_soporte_whatsapp(), use_container_width=True)
-        with s6:
+        with s5:
             if st.button("Salir", use_container_width=True):
                 st.session_state.usuario_activo = None
                 st.session_state.id_cuenta_activa = None
                 st.session_state.es_super_admin_plataforma = False
                 st.session_state.confirmar_borrado_id = None
                 st.session_state.confirmar_borrar_marca = False
-                st.session_state.sala_equipo_abierta = False
                 st.session_state.guia_holo_3d_abierta = False
+                st.session_state.paso_guia_3d = 0
                 st.session_state.panel_perfil_beneficios_abierto = False
                 st.rerun()
 
     if st.session_state.panel_perfil_beneficios_abierto:
-        with st.expander("🎁 Beneficios del Perfil y Visibilidad de Información", expanded=True):
+        with st.expander("⚙️ Gestión de Perfiles, Beneficios y Ocultar Información", expanded=True):
             u_act = st.session_state.usuario_activo
-            puede_editar_beneficios = st.session_state.es_super_admin_plataforma or u_act.get("rol") == "Administrador"
+            puede_editar = st.session_state.es_super_admin_plataforma or u_act.get("rol") == "Administrador"
 
             st.caption(
-                f"Perfil: **{u_act.get('nombre')}** — Rol: **{u_act.get('rol')}**. "
-                "Aquí defines qué beneficios tiene este perfil y si ocultas correos/datos sensibles en pantalla."
+                f"Perfil activo: **{u_act.get('nombre')}** ({u_act.get('rol')}). "
+                "Desde aquí puedes asignar beneficios a los perfiles u ocultar información sensible en pantalla."
             )
             ocultar_chk = st.checkbox(
-                "🙈 Ocultar correos y datos sensibles en las vistas de administración",
+                "🙈 Ocultar información sensible (correos y datos privados) en pantalla",
                 value=st.session_state.ocultar_info_sensible,
                 key="chk_ocultar_info_sensible",
             )
             st.session_state.ocultar_info_sensible = ocultar_chk
 
-            st.markdown("**Beneficios activos para este perfil:**")
-            b_cols = st.columns(2)
+            st.markdown("**Beneficios del perfil:**")
+            b_cols = st.columns(3)
             beneficios_sel = []
             for idx_b, ben in enumerate(BENEFICIOS_DISPONIBLES):
-                with b_cols[idx_b % 2]:
+                with b_cols[idx_b % 3]:
                     activo_b = ben in st.session_state.beneficios_activos
                     marcado = st.checkbox(
                         ben,
                         value=activo_b,
-                        disabled=not puede_editar_beneficios,
+                        disabled=not puede_editar,
                         key=f"ben_perfil_{idx_b}",
                     )
                     if marcado:
                         beneficios_sel.append(ben)
 
-            if puede_editar_beneficios:
+            if puede_editar:
                 st.session_state.beneficios_activos = beneficios_sel
                 u_act["beneficios"] = beneficios_sel
                 u_act["ocultar_sensible"] = ocultar_chk
@@ -915,28 +887,6 @@ def render_topbar_usuario_y_fondos():
                                 mu["beneficios"] = beneficios_sel
                                 mu["ocultar_sensible"] = ocultar_chk
                         guardar_cuenta_actualizada(cta)
-
-    if st.session_state.sala_equipo_abierta:
-        with st.expander("📹 Sala Interna de Videollamada de Equipo", expanded=True):
-            st.caption(
-                "Para evitar el aviso de demostración de 5 minutos al incrustar `meet.jit.si` en `iframe`, "
-                "abre la sala en pestaña/ventana propia o conecta aquí tu propia app/servidor enlazado a tus repositorios."
-            )
-            col_cod, col_usr = st.columns([2.2, 1.8])
-            with col_cod:
-                nuevo_cod = st.text_input(
-                    "Código de sala interna del equipo",
-                    value=st.session_state.codigo_sala_equipo,
-                    key="input_cod_sala_equipo",
-                )
-                st.session_state.codigo_sala_equipo = nuevo_cod.strip() or "PP-EQUIPO-INTERNO"
-            with col_usr:
-                nombre_sala = st.session_state.usuario_activo.get("nombre", "Integrante")
-                st.text_input("Participante conectado", value=nombre_sala, disabled=True)
-
-            sala_slug = "".join(ch if ch.isalnum() or ch in ("-", "_") else "-" for ch in st.session_state.codigo_sala_equipo)
-            room_url = f"https://meet.jit.si/PerfectPoint-{sala_slug}"
-            st.link_button("🚀 Abrir Sala Completa en Nueva Pestaña (Sin límite de demo embebida)", room_url, use_container_width=True)
 
 
 def render_panel_izquierdo_config_y_marcas():
@@ -1020,267 +970,6 @@ def render_panel_izquierdo_config_y_marcas():
                     db[k] = db["marcas"][limpia][k]
                 guardar_json(DATOS_MARKETING_FILE, dict(db))
                 st.rerun()
-
-
-def render_gestion_equipo_y_permisos():
-    es_super = st.session_state.es_super_admin_plataforma
-    ocultar_priv = st.session_state.ocultar_info_sensible
-    st.markdown("### 👥 Equipo y Permisos de Acceso")
-    if es_super:
-        st.caption(
-            "Como **Superadministrador**, puedes crear **todos los perfiles que quieras** para tu equipo o cuentas, "
-            "asignar qué módulos ve cada uno y compartirles su correo y contraseña para entrar directo desde la portada."
-        )
-    else:
-        st.caption(
-            "Crea los usuarios de tu equipo y marca qué apartados puede ver cada uno. "
-            "Una vez creados, entran directamente desde la portada inicial de **PERFECT POINT** con su correo y contraseña."
-        )
-
-    cuentas = cargar_json(REGISTRO_COMPRADORES_FILE, [])
-    if es_super and not any(c.get("id_cuenta") == "cta-super-admin-equipo" for c in cuentas):
-        cta_propia = {
-            "id_cuenta": "cta-super-admin-equipo",
-            "admin_nombre": SUPER_ADMIN_USUARIO,
-            "admin_correo": SUPER_ADMIN_CORREO,
-            "usuarios_actuales": 0,
-            "limite_usuarios": None,
-            "usuarios": [],
-            "solicitudes_extra": [],
-            "actualizado": datetime.now().strftime("%Y-%m-%d %H:%M"),
-        }
-        cuentas.insert(0, cta_propia)
-        guardar_json(REGISTRO_COMPRADORES_FILE, cuentas)
-
-    if not cuentas:
-        st.info("No hay cuentas registradas aún.")
-        return
-
-    if es_super:
-        opciones_cta = {f"{c.get('admin_nombre')} ({c.get('id_cuenta')})": c.get("id_cuenta") for c in cuentas}
-        etiqueta_sel = st.selectbox("Selecciona cuenta / equipo a administrar:", list(opciones_cta.keys()))
-        cuenta = obtener_cuenta_por_id(opciones_cta[etiqueta_sel])
-    else:
-        cuenta = obtener_cuenta_por_id(st.session_state.id_cuenta_activa)
-
-    if not cuenta:
-        st.warning("No se encontró la cuenta activa.")
-        return
-
-    usuarios = cuenta.get("usuarios", [])
-    limite_raw = cuenta.get("limite_usuarios", MAX_USUARIOS_PLAN_BASICO)
-    es_ilimitado = es_super or (limite_raw is None)
-    if es_ilimitado:
-        st.info(f"Perfiles creados en este equipo: **{len(usuarios)} (Ilimitados para Superadministrador)**")
-    else:
-        st.info(f"Cupo actual de la cuenta: **{len(usuarios)}/{int(limite_raw)} usuarios**")
-
-    st.markdown("#### Perfiles del equipo (Estilo Netflix)")
-    perfiles_cols = st.columns(3)
-    for idx_n, usr_n in enumerate(usuarios):
-        fa_i = ICONOS_MARKETING.get(usr_n.get("icono", ""), "fa-user-check")
-        cor_vis = "••••••@••••••" if ocultar_priv else usr_n.get("correo", "")
-        with perfiles_cols[idx_n % 3]:
-            st.markdown(
-                f"""<div class="pp-netflix-card">
-<div style="display:flex; align-items:center; gap:12px;">
-<div class="pp-netflix-avatar"><i class="fa-solid {fa_i}"></i></div>
-<div>
-<div style="font-weight:800; font-size:0.96rem;">{usr_n.get("nombre", "Usuario")}</div>
-<div style="font-size:0.78rem; opacity:0.8;">{usr_n.get("rol", "Miembro de Equipo")}</div>
-<div style="font-size:0.74rem; opacity:0.65;">{cor_vis}</div>
-</div>
-</div>
-</div>""",
-                unsafe_allow_html=True,
-            )
-
-    with st.expander("➕ Crear nuevo usuario y definir sus permisos", expanded=True):
-        with st.form("form_crear_miembro_permisos", clear_on_submit=True):
-            c1, c2 = st.columns(2)
-            with c1:
-                nom_u = st.text_input("Nombre del usuario")
-                cor_u = st.text_input("Correo electrónico de acceso")
-            with c2:
-                pas_u = st.text_input("Contraseña de acceso", type="password")
-                ico_u = st.selectbox("Ícono", list(ICONOS_MARKETING.keys()))
-
-            st.markdown("**Selecciona qué pantallas puede ver este usuario:**")
-            perm_cols = st.columns(3)
-            permisos_elegidos = []
-            for idx_p, mod_nombre in enumerate(FUNCIONES_BASE):
-                with perm_cols[idx_p % 3]:
-                    if st.checkbox(mod_nombre, value=True, key=f"new_perm_{idx_p}"):
-                        permisos_elegidos.append(mod_nombre)
-
-            guardar_u = st.form_submit_button("Crear Usuario con estos Permisos", use_container_width=True)
-
-            if guardar_u:
-                c_limpio = cor_u.strip().lower()
-                if not nom_u.strip() or not c_limpio or not pas_u.strip():
-                    st.warning("Completa nombre, correo y contraseña.")
-                elif not permisos_elegidos:
-                    st.warning("Selecciona al menos una pantalla para este usuario.")
-                elif (not es_ilimitado) and len(usuarios) >= int(limite_raw):
-                    cuenta.setdefault("solicitudes_extra", []).append(
-                        {
-                            "nombre": nom_u.strip(),
-                            "correo": cor_u.strip(),
-                            "fecha": datetime.now().strftime("%Y-%m-%d %H:%M"),
-                        }
-                    )
-                    guardar_cuenta_actualizada(cuenta)
-                    st.error(
-                        f"Alcanzaste el límite de {int(limite_raw)} usuarios del plan. "
-                        "Se notificó la solicitud de cupo adicional al Superadministrador."
-                    )
-                else:
-                    nuevo_u = {
-                        "id": f"usr-{len(usuarios) + 1}-{int(datetime.now().timestamp())}",
-                        "nombre": nom_u.strip(),
-                        "correo": cor_u.strip(),
-                        "password": pas_u.strip(),
-                        "rol": "Miembro de Equipo",
-                        "icono": ico_u,
-                        "permisos": permisos_elegidos,
-                        "beneficios": list(BENEFICIOS_DISPONIBLES),
-                        "ocultar_sensible": False,
-                        "guia_vista": False,
-                    }
-                    cuenta["usuarios"].append(nuevo_u)
-                    guardar_cuenta_actualizada(cuenta)
-                    st.success(
-                        f"Usuario **{nuevo_u['nombre']}** creado. Ya puedes compartirle su correo (`{nuevo_u['correo']}`) "
-                        "y contraseña para que entre directamente desde la portada inicial."
-                    )
-                    st.rerun()
-
-    st.divider()
-    st.markdown("#### Usuarios activos y edición de permisos")
-    for idx_u, usr in enumerate(usuarios):
-        correo_mostrado = "••••••@••••••" if ocultar_priv else usr.get("correo", "")
-        with st.container(border=True):
-            st.markdown(f"**{usr.get('nombre')}** (`{correo_mostrado}`) — *{usr.get('rol')}*")
-            if usr.get("rol") == "Administrador":
-                st.caption("El Administrador tiene acceso completo a todos los módulos de la cuenta.")
-            else:
-                actuales = usr.get("permisos", list(FUNCIONES_BASE))
-                nuevos_perm = []
-                p_cols = st.columns(3)
-                for idx_m, mod_n in enumerate(FUNCIONES_BASE):
-                    with p_cols[idx_m % 3]:
-                        checked = st.checkbox(
-                            mod_n,
-                            value=(mod_n in actuales),
-                            key=f"edit_perm_{usr['id']}_{idx_m}",
-                        )
-                        if checked:
-                            nuevos_perm.append(mod_n)
-
-                if st.button("💾 Guardar cambios de permisos", key=f"save_perm_{usr['id']}_{idx_u}"):
-                    if not nuevos_perm:
-                        st.warning("Debe tener al menos un apartado activo.")
-                    else:
-                        usr["permisos"] = nuevos_perm
-                        guardar_cuenta_actualizada(cuenta)
-                        st.success(f"Permisos actualizados para {usr.get('nombre')}.")
-                        st.rerun()
-
-
-def render_admin_cuentas_super_admin():
-    ocultar_priv = st.session_state.ocultar_info_sensible
-    st.markdown("### 🔐 Admin de Cuentas, Usuarios y Pruebas")
-    cuentas = cargar_json(REGISTRO_COMPRADORES_FILE, [])
-
-    if not cuentas:
-        st.info("Aún no hay cuentas de clientes registradas.")
-        return
-
-    for idx_c, cta in enumerate(list(cuentas)):
-        id_cta = cta.get("id_cuenta")
-        lim_actual = cta.get("limite_usuarios", MAX_USUARIOS_PLAN_BASICO)
-        lim_texto = "Ilimitado" if lim_actual is None else str(lim_actual)
-        correo_admin_txt = "••••••@••••••" if ocultar_priv else cta.get("admin_correo", "")
-
-        with st.container(border=True):
-            h1, h2 = st.columns([3.2, 1.2])
-            with h1:
-                st.markdown(
-                    f"**Cuenta:** `{id_cta}` — **Admin:** {cta.get('admin_nombre')} ({correo_admin_txt})"
-                )
-                st.caption(
-                    f"Usuarios: {len(cta.get('usuarios', []))}/{lim_texto} • "
-                    f"Solicitudes extra: {len(cta.get('solicitudes_extra', []))} • "
-                    f"Actualizado: {cta.get('actualizado')}"
-                )
-            with h2:
-                if st.button("🗑️ Borrar cuenta", key=f"ask_del_cta_{id_cta}_{idx_c}", use_container_width=True):
-                    st.session_state.confirmar_borrado_id = f"CTA::{id_cta}"
-                    st.rerun()
-
-            if st.session_state.confirmar_borrado_id == f"CTA::{id_cta}":
-                st.warning(
-                    f"⚠️ **¿Estás seguro que quieres borrarlo?** Se eliminará la cuenta **{cta.get('admin_nombre')}** "
-                    "y todos sus usuarios asociados de forma permanente."
-                )
-                c_si, c_no = st.columns(2)
-                with c_si:
-                    if st.button("✅ Sí, borrar definitivamente", key=f"conf_del_cta_{id_cta}", use_container_width=True):
-                        restantes = [c for c in cuentas if c.get("id_cuenta") != id_cta]
-                        guardar_json(REGISTRO_COMPRADORES_FILE, restantes)
-                        st.session_state.confirmar_borrado_id = None
-                        st.success("Cuenta eliminada.")
-                        st.rerun()
-                with c_no:
-                    if st.button("❌ Cancelar", key=f"canc_del_cta_{id_cta}", use_container_width=True):
-                        st.session_state.confirmar_borrado_id = None
-                        st.rerun()
-
-            if lim_actual is not None:
-                nuevo_lim = st.number_input(
-                    "Ajustar límite de usuarios de esta cuenta",
-                    min_value=1,
-                    max_value=100,
-                    value=int(lim_actual),
-                    step=1,
-                    key=f"super_lim_final_{id_cta}_{idx_c}",
-                )
-                if nuevo_lim != int(lim_actual):
-                    cta["limite_usuarios"] = int(nuevo_lim)
-                    guardar_cuenta_actualizada(cta)
-                    st.success("Límite actualizado.")
-
-            usuarios_cta = cta.get("usuarios", [])
-            if usuarios_cta:
-                st.markdown("**Usuarios dentro de esta cuenta:**")
-                for idx_u, usr in enumerate(list(usuarios_cta)):
-                    u_id = usr.get("id", f"u-{idx_u}")
-                    correo_u_txt = "••••••@••••••" if ocultar_priv else usr.get("correo", "")
-                    u_col1, u_col2 = st.columns([3.2, 1.2])
-                    with u_col1:
-                        st.write(f"• **{usr.get('nombre')}** (`{correo_u_txt}`) — *{usr.get('rol')}*")
-                    with u_col2:
-                        if st.button("🗑️ Borrar usuario", key=f"ask_del_usr_{id_cta}_{u_id}_{idx_u}", use_container_width=True):
-                            st.session_state.confirmar_borrado_id = f"USR::{id_cta}::{u_id}"
-                            st.rerun()
-
-                    if st.session_state.confirmar_borrado_id == f"USR::{id_cta}::{u_id}":
-                        st.warning(
-                            f"⚠️ **¿Estás seguro que quieres borrarlo?** El usuario **{usr.get('nombre')}** "
-                            f"(`{correo_u_txt}`) perderá el acceso."
-                        )
-                        u_si, u_no = st.columns(2)
-                        with u_si:
-                            if st.button("✅ Sí, borrar usuario", key=f"conf_del_usr_{id_cta}_{u_id}", use_container_width=True):
-                                cta["usuarios"] = [u for u in usuarios_cta if u.get("id") != u_id]
-                                guardar_cuenta_actualizada(cta)
-                                st.session_state.confirmar_borrado_id = None
-                                st.success("Usuario borrado.")
-                                st.rerun()
-                        with u_no:
-                            if st.button("❌ Cancelar", key=f"canc_del_usr_{id_cta}_{u_id}", use_container_width=True):
-                                st.session_state.confirmar_borrado_id = None
-                                st.rerun()
 
 
 def render_micro_alertas_en_pantalla():
@@ -1470,9 +1159,27 @@ def main():
 
             seleccion = st.session_state.seccion_activa
             if seleccion == "👥 equipo y permisos":
-                render_gestion_equipo_y_permisos()
+                render_seccion_equipo_permisos(
+                    cargar_json_fn=cargar_json,
+                    guardar_cuenta_fn=guardar_cuenta_actualizada,
+                    obtener_cuenta_fn=obtener_cuenta_por_id,
+                    archivo_cuentas=REGISTRO_COMPRADORES_FILE,
+                    max_usuarios_basico=MAX_USUARIOS_PLAN_BASICO,
+                    super_admin_usuario=SUPER_ADMIN_USUARIO,
+                    super_admin_correo=SUPER_ADMIN_CORREO,
+                    iconos_marketing=ICONOS_MARKETING,
+                    funciones_base=FUNCIONES_BASE,
+                    beneficios_disponibles=BENEFICIOS_DISPONIBLES,
+                )
             elif seleccion == "🔐 admin de cuentas" and st.session_state.es_super_admin_plataforma:
-                render_admin_cuentas_super_admin()
+                render_seccion_admin_cuentas(
+                    cargar_json_fn=cargar_json,
+                    guardar_json_fn=guardar_json,
+                    guardar_cuenta_fn=guardar_cuenta_actualizada,
+                    archivo_cuentas=REGISTRO_COMPRADORES_FILE,
+                    max_usuarios_basico=MAX_USUARIOS_PLAN_BASICO,
+                    super_admin_correo=SUPER_ADMIN_CORREO,
+                )
             else:
                 ejecutar_modulo_existente(seleccion)
 
