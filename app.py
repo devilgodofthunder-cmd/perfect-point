@@ -11,9 +11,12 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
-USUARIOS_FILE = "usuarios_perfect_point.json"
 ALERTAS_FILE = "alertas_perfect_point.json"
+REGISTRO_COMPRADORES_FILE = "cuentas_clientes_pp.json"
 MAX_USUARIOS_PLAN_BASICO = 3
+
+# Credenciales de acceso exclusivo para TI (Super Administrador de toda la plataforma)
+SUPER_ADMIN_CLAVE = os.environ.get("PP_SUPER_ADMIN_KEY", "POINTGRID-SUPER-2026")
 
 ICONOS_MARKETING = {
     "Megáfono / Campañas": "fa-bullhorn",
@@ -47,25 +50,53 @@ def guardar_json(ruta, data):
         json.dump(data, f, ensure_ascii=False, indent=2)
 
 
-def inicializar_estado():
-    datos_u = cargar_json(
-        USUARIOS_FILE,
-        {
+def asegurar_db_en_session():
+    """Garantiza que st.session_state.db exista para evitar errores como 'has no attribute db'."""
+    if "db" not in st.session_state or st.session_state.db is None:
+        datos_guardados = cargar_json("datos_marketing.json", {})
+        try:
+            import storage  # noqa: F401
+            for fn in ("cargar_db", "get_db", "init_db", "crear_db"):
+                if hasattr(storage, fn) and callable(getattr(storage, fn)):
+                    st.session_state.db = getattr(storage, fn)()
+                    return
+        except Exception:
+            pass
+
+        # Estructura fallback compatible con diccionarios o acceso por atributos
+        class _DBFallback(dict):
+            def __getattr__(self, name):
+                return self.get(name)
+
+            def __setattr__(self, name, value):
+                self[name] = value
+
+        st.session_state.db = _DBFallback(
+            datos_guardados if isinstance(datos_guardados, dict) else {"datos": datos_guardados}
+        )
+
+
+def inicializar_estado_limpio_por_sesion():
+    """Cada nueva sesión arranca limpia (sin datos personales precargados)."""
+    asegurar_db_en_session()
+
+    if "cuenta_cliente" not in st.session_state:
+        # Cada visitante/comprador empieza con su propia cuenta vacía en sesión
+        st.session_state.cuenta_cliente = {
+            "id_cuenta": f"cta-{int(datetime.now().timestamp())}",
             "admin_creado": False,
-            "admin_email": "",
+            "admin_usuario": None,
             "limite_usuarios": MAX_USUARIOS_PLAN_BASICO,
             "usuarios": [],
             "solicitudes_extra": [],
-        },
-    )
-    if "datos_usuarios" not in st.session_state:
-        st.session_state.datos_usuarios = datos_u
-
-    if "vista_previa" not in st.session_state:
-        st.session_state.vista_previa = "perfiles" if datos_u.get("admin_creado") and datos_u.get("usuarios") else "inicio_admin"
+            "es_demo": True,
+        }
 
     if "usuario_activo" not in st.session_state:
         st.session_state.usuario_activo = None
+
+    if "es_super_admin_plataforma" not in st.session_state:
+        st.session_state.es_super_admin_plataforma = False
 
     if "seccion_activa" not in st.session_state:
         st.session_state.seccion_activa = "1. Presupuesto y Gastos"
@@ -82,7 +113,7 @@ def inicializar_estado():
             "nivel": "rojo",
             "categoria": "Urgencia",
             "titulo": "Revisión de pauta activa",
-            "mensaje": "Verifica rendimiento de campañas y presupuesto diario antes del cierre.",
+            "mensaje": "Verifica rendimiento de campañas y presupuesto diario.",
             "fecha": datetime.now().strftime("%Y-%m-%d %H:%M"),
             "activa": True,
         },
@@ -91,7 +122,7 @@ def inicializar_estado():
             "nivel": "amarillo",
             "categoria": "Aviso",
             "titulo": "Aprobación de parrilla semanal",
-            "mensaje": "Pendiente validar piezas creativas y copys programados.",
+            "mensaje": "Revisa piezas creativas y copys pendientes.",
             "fecha": datetime.now().strftime("%Y-%m-%d %H:%M"),
             "activa": True,
         },
@@ -100,17 +131,34 @@ def inicializar_estado():
             "nivel": "verde",
             "categoria": "Recordatorio",
             "titulo": "Respaldo de reportes y briefs",
-            "mensaje": "Actualiza métricas y archivos en el almacén creativo.",
+            "mensaje": "Mantén al día tus archivos en el almacén creativo.",
             "fecha": datetime.now().strftime("%Y-%m-%d %H:%M"),
             "activa": True,
         },
     ]
-    if "alertas" not in st.session_state:
-        st.session_state.alertas = cargar_json(ALERTAS_FILE, alertas_default)
+    if "alertas_sesion" not in st.session_state:
+        st.session_state.alertas_sesion = alertas_default
+
+
+def registrar_cuenta_en_super_admin(cuenta):
+    """Guarda un resumen de la cuenta del comprador para que tú (Super Admin) la gestiones."""
+    cuentas_globales = cargar_json(REGISTRO_COMPRADORES_FILE, [])
+    admin_u = cuenta.get("admin_usuario") or {}
+    registro = {
+        "id_cuenta": cuenta.get("id_cuenta"),
+        "admin_nombre": admin_u.get("nombre", "Sin nombre"),
+        "admin_correo": admin_u.get("correo", ""),
+        "usuarios_actuales": len(cuenta.get("usuarios", [])),
+        "limite_usuarios": cuenta.get("limite_usuarios", MAX_USUARIOS_PLAN_BASICO),
+        "solicitudes_extra": cuenta.get("solicitudes_extra", []),
+        "actualizado": datetime.now().strftime("%Y-%m-%d %H:%M"),
+    }
+    cuentas_globales = [c for c in cuentas_globales if c.get("id_cuenta") != registro["id_cuenta"]]
+    cuentas_globales.append(registro)
+    guardar_json(REGISTRO_COMPRADORES_FILE, cuentas_globales)
 
 
 def aplicar_estilos_pre_app():
-    """Estilo limpio y difuminado para inicio y selección de perfiles (sin fondos de patrón al 25%)."""
     st.markdown(
         """
         <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
@@ -118,77 +166,79 @@ def aplicar_estilos_pre_app():
             [data-testid="stSidebar"] { display: none; }
 
             .stApp {
-                background: radial-gradient(circle at 50% 15%, #132a25 0%, #090b0b 55%, #050606 100%);
+                background: radial-gradient(circle at 50% 10%, #142f2a 0%, #090c0c 58%, #050606 100%);
                 color: #f4f7f6;
             }
 
             .block-container {
-                padding-top: 2rem;
+                padding-top: 1.4rem;
                 padding-bottom: 2.5rem;
+                max-width: 1120px;
             }
 
-            .pp-banner-top {
-                max-width: 680px;
-                margin: 0 auto 22px auto;
-                padding: 20px 26px;
-                border-radius: 18px;
-                background: linear-gradient(135deg, rgba(16, 26, 25, 0.9), rgba(14, 54, 48, 0.72));
-                border: 1px solid rgba(0, 255, 204, 0.28);
+            .pp-hero-box {
+                background: linear-gradient(135deg, rgba(15, 24, 23, 0.92), rgba(12, 48, 42, 0.75));
+                border: 1px solid rgba(0, 255, 204, 0.3);
+                border-radius: 20px;
+                padding: 22px 26px;
                 backdrop-filter: blur(12px);
-                text-align: center;
-                box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+                margin-bottom: 20px;
+                box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
             }
 
-            .pp-banner-top h1 {
-                margin: 0;
-                font-size: 1.65rem;
-                font-weight: 800;
+            .pp-brand-heading {
+                font-size: 2.1rem;
+                font-weight: 900;
+                letter-spacing: 1.5px;
                 color: #ffffff;
-                letter-spacing: 0.6px;
+                margin: 0;
+                line-height: 1.1;
             }
 
-            .pp-banner-top p {
-                margin: 6px 0 0 0;
-                font-size: 0.9rem;
-                color: #9fb8b2;
+            .pp-brand-sub {
+                color: #00ffcc;
+                font-size: 0.92rem;
+                font-weight: 700;
+                letter-spacing: 2px;
+                text-transform: uppercase;
+                margin-top: 6px;
             }
 
-            .pp-glass-card {
-                background: rgba(16, 19, 19, 0.86);
+            .pp-card-panel {
+                background: rgba(15, 18, 18, 0.88);
                 border: 1px solid rgba(255, 255, 255, 0.1);
                 border-radius: 16px;
-                padding: 22px;
+                padding: 20px 22px;
                 backdrop-filter: blur(12px);
-                margin-bottom: 14px;
+                margin-bottom: 16px;
             }
 
-            .pp-netflix-tile {
-                background: rgba(20, 24, 24, 0.92);
+            .pp-nf-card {
+                background: rgba(20, 25, 25, 0.95);
                 border: 1px solid rgba(0, 255, 204, 0.25);
                 border-radius: 14px;
-                padding: 18px 14px;
+                padding: 16px 12px;
                 text-align: center;
                 transition: transform 0.2s ease, border-color 0.2s ease;
-                margin-bottom: 10px;
             }
 
-            .pp-netflix-tile:hover {
-                transform: translateY(-3px);
+            .pp-nf-card:hover {
+                transform: translateY(-4px);
                 border-color: #00ffcc;
             }
 
-            .pp-netflix-avatar {
-                width: 62px;
-                height: 62px;
+            .pp-nf-icon {
+                width: 58px;
+                height: 58px;
                 border-radius: 14px;
                 margin: 0 auto 10px auto;
                 display: flex;
                 align-items: center;
                 justify-content: center;
-                background: rgba(0, 255, 204, 0.12);
+                background: rgba(0, 255, 204, 0.14);
                 border: 1px solid rgba(0, 255, 204, 0.45);
                 color: #00ffcc;
-                font-size: 1.5rem;
+                font-size: 1.45rem;
             }
         </style>
         """,
@@ -197,7 +247,6 @@ def aplicar_estilos_pre_app():
 
 
 def aplicar_estilos_app_activa(tema, fondo_archivo):
-    """Estilo de la plataforma ya con usuario dentro: permite personalizar fondos al 25% de opacidad."""
     es_claro = tema == "claro"
     bg_base = "#f4f7f6" if es_claro else "#060808"
     bg_card = "rgba(255, 255, 255, 0.88)" if es_claro else "rgba(13, 18, 17, 0.88)"
@@ -236,7 +285,7 @@ def aplicar_estilos_app_activa(tema, fondo_archivo):
             .block-container {{
                 position: relative;
                 z-index: 1;
-                padding-top: 1.2rem;
+                padding-top: 1.1rem;
                 padding-bottom: 2.5rem;
             }}
 
@@ -316,199 +365,257 @@ def aplicar_estilos_app_activa(tema, fondo_archivo):
     )
 
 
-def render_encabezado_marca():
-    """Encabezado con logo sin recuadro blanco contrastante y título PERFECT POINT."""
+def render_encabezado_grande():
+    """Logo grande y destacado junto al título PERFECT POINT."""
     logo_b64 = img_a_base64("LOGO Y TARJETAS POINT GRID (1).png")
-    logo_html = (
-        f'<img src="data:image/png;base64,{logo_b64}" '
-        f'style="height:44px; width:auto; object-fit:contain; mix-blend-mode:lighten; vertical-align:middle; margin-right:10px;" alt="PP">'
-        if logo_b64
-        else ""
-    )
-    st.markdown(
-        f"""
-        <div class="pp-banner-top">
-            <h1>{logo_html}PERFECT POINT</h1>
-            <p>Presupuestos • Generador IA • Parrillas • Eventos • Analítica • Almacén Creativo</p>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+    st.markdown('<div class="pp-hero-box">', unsafe_allow_html=True)
+    c_logo, c_txt = st.columns([1.2, 4.8])
+    with c_logo:
+        if logo_b64:
+            st.markdown(
+                f'<img src="data:image/png;base64,{logo_b64}" '
+                f'style="width:128px; height:128px; object-fit:contain; border-radius:16px; background:#ffffff; padding:6px;" '
+                f'alt="Logo PERFECT POINT">',
+                unsafe_allow_html=True,
+            )
+    with c_txt:
+        st.markdown(
+            """
+            <p class="pp-brand-heading">PERFECT POINT</p>
+            <p class="pp-brand-sub">Point Grid Media Agency • Gestión de Marketing Multi-Marca</p>
+            """,
+            unsafe_allow_html=True,
+        )
+    st.markdown("</div>", unsafe_allow_html=True)
 
 
-def render_inicio_creacion_admin():
-    """Pantalla inicial limpia para guardar datos y crear el primer usuario Administrador."""
-    render_encabezado_marca()
-    datos = st.session_state.datos_usuarios
+def render_acceso_super_admin_modal():
+    """Acceso privado para el dueño de la plataforma (gestiona todas las cuentas vendidas y cupos)."""
+    with st.expander("Acceso Super Administrador de la Plataforma (Dueño)", expanded=False):
+        clave = st.text_input("Clave de Super Administrador", type="password", key="clave_super_admin")
+        if st.button("Entrar como Super Administrador"):
+            if clave == SUPER_ADMIN_CLAVE:
+                st.session_state.es_super_admin_plataforma = True
+                st.rerun()
+            else:
+                st.error("Clave de Super Administrador incorrecta.")
 
-    if datos.get("admin_creado") and datos.get("usuarios"):
-        st.session_state.vista_previa = "perfiles"
-        st.rerun()
 
-    col_sp1, col_form, col_sp2 = st.columns([1, 2, 1])
-    with col_form:
-        st.markdown('<div class="pp-glass-card">', unsafe_allow_html=True)
-        st.markdown("### Crear Cuenta Administradora")
+def render_panel_super_admin_plataforma():
+    """Panel exclusivo del dueño de la app para administrar todas las cuentas y usuarios extra."""
+    render_encabezado_grande()
+    st.markdown("### Super Administrador — Gestión de Cuentas y Usuarios")
+    col_top1, col_top2 = st.columns([3, 1])
+    with col_top1:
+        st.caption("Administra cuentas activas, confirma pagos y amplía el cupo de usuarios por cliente.")
+    with col_top2:
+        if st.button("Salir de Super Admin", use_container_width=True):
+            st.session_state.es_super_admin_plataforma = False
+            st.rerun()
+
+    cuentas = cargar_json(REGISTRO_COMPRADORES_FILE, [])
+    if not cuentas:
+        st.info("Aún no hay cuentas de compradores registradas en este entorno.")
+    else:
+        for idx, cta in enumerate(cuentas):
+            with st.container(border=True):
+                st.markdown(
+                    f"**Cuenta:** `{cta.get('id_cuenta')}` — **Admin:** {cta.get('admin_nombre')} ({cta.get('admin_correo')})"
+                )
+                st.caption(
+                    f"Usuarios: {cta.get('usuarios_actuales', 0)}/{cta.get('limite_usuarios', 3)} • "
+                    f"Solicitudes extra: {len(cta.get('solicitudes_extra', []))} • "
+                    f"Actualizado: {cta.get('actualizado')}"
+                )
+                nuevo_lim = st.number_input(
+                    "Ajustar límite de usuarios de esta cuenta",
+                    min_value=1,
+                    max_value=100,
+                    value=int(cta.get("limite_usuarios", 3)),
+                    step=1,
+                    key=f"super_lim_{idx}",
+                )
+                if nuevo_lim != cta.get("limite_usuarios"):
+                    cta["limite_usuarios"] = int(nuevo_lim)
+                    guardar_json(REGISTRO_COMPRADORES_FILE, cuentas)
+                    if st.session_state.cuenta_cliente.get("id_cuenta") == cta.get("id_cuenta"):
+                        st.session_state.cuenta_cliente["limite_usuarios"] = int(nuevo_lim)
+                    st.success("Límite actualizado.")
+
+
+def render_paso1_crear_admin_comprador():
+    """Pantalla limpia inicial para que cada comprador/prospecto cree su usuario administrador de cuenta."""
+    render_encabezado_grande()
+    render_acceso_super_admin_modal()
+
+    col_l, col_c, col_r = st.columns([1, 2.2, 1])
+    with col_c:
+        st.markdown('<div class="pp-card-panel">', unsafe_allow_html=True)
+        st.markdown("### Crea tu Usuario Administrador")
         st.caption(
-            "Guarda tus datos de inicio para crear el usuario **Administrador** de esta cuenta. "
-            "Después pasarás a la selección de perfiles y creación de usuarios."
+            "Inicia tu espacio de **PERFECT POINT** como nuevo usuario/demo. "
+            "Tu plan base incluye **3 usuarios** (tú como administrador de tu cuenta + 2 usuarios)."
         )
 
-        with st.form("form_admin_inicial"):
-            nombre_admin = st.text_input("Nombre de Usuario o Agencia", placeholder="Ej. Luis González / Point Grid")
-            correo_admin = st.text_input("Correo Electrónico", placeholder="contacto@pointgridmx.com")
-            pass_admin = st.text_input("Contraseña de acceso", type="password", placeholder="Crea tu contraseña")
-            icono_admin = st.selectbox("Ícono de perfil (Marketing)", list(ICONOS_MARKETING.keys()))
-            enviar = st.form_submit_button("Guardar y Crear Administrador", use_container_width=True)
+        with st.form("form_crear_admin_cliente"):
+            nombre = st.text_input("Nombre o Marca / Agencia", placeholder="Ej. Mi Marca / Nombre del Administrador")
+            correo = st.text_input("Correo electrónico", placeholder="admin@tumarca.com")
+            password = st.text_input("Contraseña", type="password", placeholder="Crea una contraseña")
+            icono = st.selectbox("Ícono de marketing", list(ICONOS_MARKETING.keys()))
+            guardar = st.form_submit_button("Crear Administrador de Cuenta", use_container_width=True)
 
-            if enviar:
-                if not nombre_admin.strip() or not correo_admin.strip() or not pass_admin.strip():
-                    st.warning("Completa nombre, correo y contraseña para crear el administrador.")
+            if guardar:
+                if not nombre.strip() or not correo.strip() or not password.strip():
+                    st.warning("Completa nombre, correo y contraseña.")
                 else:
-                    admin_user = {
-                        "id": "u-admin-1",
-                        "nombre": nombre_admin.strip(),
-                        "correo": correo_admin.strip(),
-                        "contrasena": pass_admin.strip(),
-                        "rol": "Administrador",
-                        "icono": icono_admin,
+                    admin_perfil = {
+                        "id": "usr-admin-1",
+                        "nombre": nombre.strip(),
+                        "correo": correo.strip(),
+                        "password": password.strip(),
+                        "rol": "Administrador de Cuenta",
+                        "icono": icono,
                     }
-                    datos["admin_creado"] = True
-                    datos["admin_email"] = correo_admin.strip()
-                    datos["usuarios"] = [admin_user]
-                    guardar_json(USUARIOS_FILE, datos)
-                    st.session_state.vista_previa = "perfiles"
+                    cuenta = st.session_state.cuenta_cliente
+                    cuenta["admin_creado"] = True
+                    cuenta["admin_usuario"] = admin_perfil
+                    cuenta["usuarios"] = [admin_perfil]
+                    registrar_cuenta_en_super_admin(cuenta)
                     st.rerun()
 
         st.markdown("</div>", unsafe_allow_html=True)
 
 
-def render_pantalla_perfiles_y_usuarios():
-    """Pantalla estilo Netflix con el usuario administrador creado a la izquierda y creación de usuarios a la derecha."""
-    render_encabezado_marca()
-    datos = st.session_state.datos_usuarios
-    usuarios = datos.get("usuarios", [])
-    limite = datos.get("limite_usuarios", MAX_USUARIOS_PLAN_BASICO)
+def render_paso2_perfiles_y_creacion_abajo():
+    """Arriba: perfil administrador ya creado. Abajo: perfiles estilo Netflix + creación de usuarios."""
+    render_encabezado_grande()
+    render_acceso_super_admin_modal()
 
-    admin_actual = next((u for u in usuarios if u.get("rol") == "Administrador"), usuarios[0] if usuarios else None)
-    if admin_actual:
-        st.success(f"Usuario Administrador creado y activo: **{admin_actual['nombre']}** ({admin_actual['correo']})")
+    cuenta = st.session_state.cuenta_cliente
+    admin_u = cuenta.get("admin_usuario") or {}
+    usuarios = cuenta.get("usuarios", [])
+    limite = cuenta.get("limite_usuarios", MAX_USUARIOS_PLAN_BASICO)
 
-    col_izq, col_der = st.columns([1.25, 1])
-
-    with col_izq:
-        st.markdown('<div class="pp-glass-card">', unsafe_allow_html=True)
-        st.markdown("### ¿Quién eres? Elige tu perfil")
-        st.caption(
-            f"Plan base: **{limite} usuarios** ({len(usuarios)}/{limite} creados). "
-            "Elige un perfil para entrar desde **PERFECT POINT**."
+    # 1. Bloque superior: confirmación del Administrador creado
+    st.markdown('<div class="pp-card-panel">', unsafe_allow_html=True)
+    c_info, c_reset = st.columns([3.5, 1.5])
+    with c_info:
+        st.success(
+            f"Usuario Administrador creado: **{admin_u.get('nombre', '')}** "
+            f"({admin_u.get('correo', '')}) • Cupo del plan base: **{len(usuarios)}/{limite} usuarios**"
         )
+    with c_reset:
+        if st.button("Reiniciar demo / nueva cuenta", use_container_width=True):
+            for k in ("cuenta_cliente", "usuario_activo", "alertas_sesion"):
+                if k in st.session_state:
+                    del st.session_state[k]
+            st.rerun()
+    st.markdown("</div>", unsafe_allow_html=True)
 
-        if usuarios:
-            cols = st.columns(min(len(usuarios), 3))
-            for idx, usr in enumerate(usuarios):
-                with cols[idx % 3]:
-                    fa_cls = ICONOS_MARKETING.get(usr.get("icono", ""), "fa-user")
-                    st.markdown(
-                        f"""
-                        <div class="pp-netflix-tile">
-                            <div class="pp-netflix-avatar">
-                                <i class="fa-solid {fa_cls}"></i>
-                            </div>
-                            <div style="font-weight:800; font-size:0.98rem;">{usr["nombre"]}</div>
-                            <div style="font-size:0.76rem; color:#9fb8b2; word-break:break-word;">{usr["correo"]}</div>
-                            <div style="font-size:0.72rem; color:#00ffcc; margin-top:4px;">{usr["rol"]}</div>
-                        </div>
-                        """,
-                        unsafe_allow_html=True,
-                    )
-                    if st.button(f"Entrar • {usr['nombre']}", key=f"perfil_entrar_{usr['id']}", use_container_width=True):
-                        st.session_state.usuario_activo = usr
-                        st.rerun()
+    # 2. Bloque inferior interactivo estilo Netflix: elegir perfil y crear usuarios ahí mismo
+    st.markdown('<div class="pp-card-panel">', unsafe_allow_html=True)
+    st.markdown("### ¿Quién va a entrar? Perfiles de tu cuenta")
+    st.caption("Selecciona un perfil para ingresar a **PERFECT POINT** o crea tus usuarios (hasta 3 en el plan base).")
 
-        st.markdown("</div>", unsafe_allow_html=True)
+    if usuarios:
+        cols = st.columns(min(len(usuarios), 3))
+        for i, usr in enumerate(usuarios):
+            with cols[i % 3]:
+                fa_icon = ICONOS_MARKETING.get(usr.get("icono", ""), "fa-user")
+                st.markdown(
+                    f"""
+                    <div class="pp-nf-card">
+                        <div class="pp-nf-icon"><i class="fa-solid {fa_icon}"></i></div>
+                        <div style="font-weight:800; font-size:1rem;">{usr["nombre"]}</div>
+                        <div style="font-size:0.78rem; color:#9fb8b2; word-break:break-word;">{usr["correo"]}</div>
+                        <div style="font-size:0.74rem; color:#00ffcc; margin-top:4px;">{usr["rol"]}</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+                if st.button(f"Entrar • {usr['nombre']}", key=f"btn_entrar_{usr['id']}", use_container_width=True):
+                    st.session_state.usuario_activo = usr
+                    st.rerun()
 
-    with col_der:
-        st.markdown('<div class="pp-glass-card">', unsafe_allow_html=True)
-        st.markdown("### Crear tus usuarios")
-        st.caption(
-            "Agrega usuarios con su **nombre** y **correo** para entrar a **PERFECT POINT**. "
-            "Si superas los 3 usuarios del plan básico, se notifica al administrador para agregarlo con costo extra tras confirmar el pago."
-        )
+    st.divider()
+    st.markdown("#### + Crear nuevo usuario en esta cuenta")
 
-        with st.form("form_crear_usuario_lado_derecho", clear_on_submit=True):
-            nombre_u = st.text_input("Nombre del usuario")
-            correo_u = st.text_input("Correo electrónico")
-            pass_u = st.text_input("Contraseña", type="password")
-            rol_u = st.selectbox("Rol", ["Editor / Operación", "Analista / Creativo", "Administrador"])
-            icono_u = st.selectbox("Ícono de marketing", list(ICONOS_MARKETING.keys()))
-            crear_btn = st.form_submit_button("Guardar usuario", use_container_width=True)
+    with st.form("form_crear_usuario_netflix", clear_on_submit=True):
+        f1, f2 = st.columns(2)
+        with f1:
+            nom_u = st.text_input("Nombre del usuario")
+            cor_u = st.text_input("Correo electrónico")
+        with f2:
+            pas_u = st.text_input("Contraseña", type="password")
+            ico_u = st.selectbox("Ícono de marketing", list(ICONOS_MARKETING.keys()))
 
-            if crear_btn:
-                if not nombre_u.strip() or not correo_u.strip() or not pass_u.strip():
-                    st.warning("Ingresa nombre, correo y contraseña.")
-                elif len(usuarios) >= limite:
-                    datos["solicitudes_extra"].append(
-                        {
-                            "nombre": nombre_u.strip(),
-                            "correo": correo_u.strip(),
-                            "contrasena": pass_u.strip(),
-                            "rol": rol_u,
-                            "icono": icono_u,
-                            "fecha": datetime.now().strftime("%Y-%m-%d %H:%M"),
-                            "estado": "Pendiente de pago / aprobación admin",
-                        }
-                    )
-                    guardar_json(USUARIOS_FILE, datos)
-                    st.warning(
-                        f"Límite de {limite} usuarios alcanzado. Se registró la solicitud de **{nombre_u.strip()}** "
-                        "para que el administrador lo sume tras confirmar el pago del usuario adicional."
-                    )
-                else:
-                    nuevo_u = {
-                        "id": f"u-{len(usuarios) + 1}-{int(datetime.now().timestamp())}",
-                        "nombre": nombre_u.strip(),
-                        "correo": correo_u.strip(),
-                        "contrasena": pass_u.strip(),
+        rol_u = st.selectbox("Rol del usuario", ["Editor / Operación", "Analista / Creativo"])
+        btn_crear_u = st.form_submit_button("Guardar usuario", use_container_width=True)
+
+        if btn_crear_u:
+            if not nom_u.strip() or not cor_u.strip() or not pas_u.strip():
+                st.warning("Completa nombre, correo y contraseña.")
+            elif len(usuarios) >= limite:
+                cuenta["solicitudes_extra"].append(
+                    {
+                        "nombre": nom_u.strip(),
+                        "correo": cor_u.strip(),
+                        "password": pas_u.strip(),
                         "rol": rol_u,
-                        "icono": icono_u,
+                        "icono": ico_u,
+                        "fecha": datetime.now().strftime("%Y-%m-%d %H:%M"),
                     }
-                    datos["usuarios"].append(nuevo_u)
-                    guardar_json(USUARIOS_FILE, datos)
-                    st.success(f"Usuario **{nuevo_u['nombre']}** creado. Ya puede entrar desde su perfil.")
-                    st.rerun()
+                )
+                registrar_cuenta_en_super_admin(cuenta)
+                st.error(
+                    f"Alcanzaste el límite de {limite} usuarios del plan básico. "
+                    "Se envió la solicitud de usuario adicional (con costo extra) al Super Administrador para aprobarla tras confirmar el pago."
+                )
+            else:
+                nuevo_u = {
+                    "id": f"usr-{len(usuarios) + 1}-{int(datetime.now().timestamp())}",
+                    "nombre": nom_u.strip(),
+                    "correo": cor_u.strip(),
+                    "password": pas_u.strip(),
+                    "rol": rol_u,
+                    "icono": ico_u,
+                }
+                cuenta["usuarios"].append(nuevo_u)
+                registrar_cuenta_en_super_admin(cuenta)
+                st.success(f"Usuario **{nuevo_u['nombre']}** creado.")
+                st.rerun()
 
-        st.markdown("</div>", unsafe_allow_html=True)
+    st.markdown("</div>", unsafe_allow_html=True)
 
 
-def render_barra_superior_y_fondos():
-    """Arriba a la izquierda: usuario activo. Arriba a la derecha: personalización de fondos (solo dentro de la app)."""
-    col_izq, col_der = st.columns([2.2, 2.8])
+def render_topbar_usuario_y_fondos():
+    """Arriba a la izquierda: usuario activo. Arriba a la derecha: personalización de fondos al 25%."""
+    c_izq, c_der = st.columns([2.2, 2.8])
 
-    with col_izq:
+    with c_izq:
         u = st.session_state.usuario_activo
-        fa_cls = ICONOS_MARKETING.get(u.get("icono", ""), "fa-user-check")
+        fa_icon = ICONOS_MARKETING.get(u.get("icono", ""), "fa-user-check")
         st.markdown(
             f"""
             <div class="pp-user-pill">
-                <i class="fa-solid {fa_cls}"></i>
+                <i class="fa-solid {fa_icon}"></i>
                 <span>{u["nombre"]}</span>
-                <span style="opacity:0.72; font-size:0.78rem;">• {u["rol"]}</span>
+                <span style="opacity:0.75; font-size:0.78rem;">• {u["rol"]}</span>
             </div>
             """,
             unsafe_allow_html=True,
         )
 
-    with col_der:
-        c1, c2, c3 = st.columns([1.1, 1.5, 1])
-        with c1:
+    with c_der:
+        s1, s2, s3 = st.columns([1.1, 1.5, 1])
+        with s1:
             st.session_state.tema_app = st.selectbox(
                 "Modo",
                 ["oscuro", "claro"],
                 index=0 if st.session_state.tema_app == "oscuro" else 1,
                 label_visibility="collapsed",
             )
-        with c2:
+        with s2:
             fondos = ["pp negro.jpg", "pp blanco.jpg", "pp verde.jpg"]
             idx_f = fondos.index(st.session_state.fondo_clave) if st.session_state.fondo_clave in fondos else 0
             st.session_state.fondo_clave = st.selectbox(
@@ -517,22 +624,21 @@ def render_barra_superior_y_fondos():
                 index=idx_f,
                 label_visibility="collapsed",
             )
-        with c3:
-            if st.button("Cambiar perfil", use_container_width=True):
+        with s3:
+            if st.button("Perfiles", use_container_width=True):
                 st.session_state.usuario_activo = None
-                st.session_state.vista_previa = "perfiles"
                 st.rerun()
 
 
-def render_micro_alertas():
+def render_micro_alertas_en_pantalla():
     """Micro-pantallas en la misma vista con foquito luminoso verde, amarillo o rojo."""
     st.markdown("### Alertas en Pantalla")
-    alertas = st.session_state.alertas
+    alertas = st.session_state.alertas_sesion
 
-    with st.expander("Crear alerta (Verde / Amarilla / Roja)", expanded=False):
-        with st.form("form_alerta_local", clear_on_submit=True):
-            nivel_sel = st.selectbox(
-                "Foquito de alerta",
+    with st.expander("Nueva alerta (Verde / Amarilla / Roja)", expanded=False):
+        with st.form("form_alerta_pantalla", clear_on_submit=True):
+            sel_nivel = st.selectbox(
+                "Foquito",
                 [
                     ("verde", "Verde • Recordatorio"),
                     ("amarillo", "Amarillo • Aviso"),
@@ -540,107 +646,74 @@ def render_micro_alertas():
                 ],
                 format_func=lambda x: x[1],
             )
-            titulo = st.text_input("Título")
-            detalle = st.text_area("Mensaje", height=70)
-            if st.form_submit_button("Publicar alerta"):
-                if titulo.strip() and detalle.strip():
-                    nivel = nivel_sel[0]
-                    etiqueta = {"verde": "Recordatorio", "amarillo": "Aviso", "rojo": "Urgencia"}[nivel]
+            tit = st.text_input("Título")
+            msg = st.text_area("Mensaje", height=70)
+            if st.form_submit_button("Lanzar alerta"):
+                if tit.strip() and msg.strip():
+                    nv = sel_nivel[0]
+                    cat = {"verde": "Recordatorio", "amarillo": "Aviso", "rojo": "Urgencia"}[nv]
                     alertas.insert(
                         0,
                         {
-                            "id": f"a-{int(datetime.now().timestamp() * 1000)}",
-                            "nivel": nivel,
-                            "categoria": etiqueta,
-                            "titulo": titulo.strip(),
-                            "mensaje": detalle.strip(),
+                            "id": f"al-{int(datetime.now().timestamp() * 1000)}",
+                            "nivel": nv,
+                            "categoria": cat,
+                            "titulo": tit.strip(),
+                            "mensaje": msg.strip(),
                             "fecha": datetime.now().strftime("%Y-%m-%d %H:%M"),
                             "activa": True,
                         },
                     )
-                    guardar_json(ALERTAS_FILE, alertas)
                     st.rerun()
 
     activas = [a for a in alertas if a.get("activa", True)]
     if not activas:
-        st.caption("No hay alertas activas.")
+        st.caption("Sin alertas activas.")
         return
 
-    for idx, alerta in enumerate(activas):
-        nivel = alerta.get("nivel", "verde")
+    for idx, a in enumerate(activas):
+        nv = a.get("nivel", "verde")
         st.markdown(
             f"""
             <div class="pp-alerta-card">
                 <div class="pp-alerta-header">
-                    <span class="pp-foco pp-foco-{nivel}"></span>
-                    <span>{alerta["categoria"]}: {alerta["titulo"]}</span>
+                    <span class="pp-foco pp-foco-{nv}"></span>
+                    <span>{a["categoria"]}: {a["titulo"]}</span>
                 </div>
-                <div class="pp-alerta-msg">{alerta["mensaje"]}</div>
-                <div class="pp-alerta-meta">{alerta["fecha"]}</div>
+                <div class="pp-alerta-msg">{a["mensaje"]}</div>
+                <div class="pp-alerta-meta">{a["fecha"]}</div>
             </div>
             """,
             unsafe_allow_html=True,
         )
-        if st.button("Cerrar alerta", key=f"cerrar_alerta_{alerta['id']}_{idx}"):
-            alerta["activa"] = False
-            guardar_json(ALERTAS_FILE, alertas)
+        if st.button("Atendida", key=f"btn_alerta_{a['id']}_{idx}"):
+            a["activa"] = False
             st.rerun()
 
 
-def render_admin_usuarios_app():
-    st.markdown("### Control de Usuarios y Solicitudes Extra")
-    datos = st.session_state.datos_usuarios
+def render_admin_de_cuenta_comprador():
+    """Gestión de usuarios de la cuenta del comprador (máx. 3 en plan base + solicitud de extra)."""
+    cuenta = st.session_state.cuenta_cliente
+    usuarios = cuenta.get("usuarios", [])
+    limite = cuenta.get("limite_usuarios", MAX_USUARIOS_PLAN_BASICO)
 
-    c1, c2 = st.columns(2)
-    with c1:
-        st.metric("Usuarios activos", len(datos["usuarios"]))
-    with c2:
-        nuevo_cupo = st.number_input(
-            "Cupo de usuarios (Plan base = 3)",
-            min_value=1,
-            max_value=50,
-            value=int(datos.get("limite_usuarios", MAX_USUARIOS_PLAN_BASICO)),
-            step=1,
-        )
-        if nuevo_cupo != datos.get("limite_usuarios"):
-            datos["limite_usuarios"] = int(nuevo_cupo)
-            guardar_json(USUARIOS_FILE, datos)
-            st.success("Cupo actualizado.")
+    st.markdown("### Usuarios de tu Cuenta")
+    st.info(
+        f"Plan base: **{len(usuarios)}/{limite} usuarios activos**. "
+        "Si requieres más de 3 usuarios, se registra la solicitud con costo extra para aprobación del Super Administrador."
+    )
 
-    st.markdown("#### Solicitudes de usuarios adicionales (por pago)")
-    pendientes = datos.get("solicitudes_extra", [])
-    if not pendientes:
-        st.caption("Sin solicitudes pendientes de usuarios adicionales.")
-    else:
-        for i, sol in enumerate(list(pendientes)):
-            st.markdown(f"**{sol['nombre']}** ({sol['correo']}) — Rol: *{sol['rol']}* — Ícono: *{sol['icono']}*")
-            b1, b2 = st.columns(2)
-            with b1:
-                if st.button("Confirmar pago y sumar usuario", key=f"sumar_extra_{i}"):
-                    if len(datos["usuarios"]) >= datos["limite_usuarios"]:
-                        datos["limite_usuarios"] += 1
-                    datos["usuarios"].append(
-                        {
-                            "id": f"u-extra-{int(datetime.now().timestamp())}-{i}",
-                            "nombre": sol["nombre"],
-                            "correo": sol["correo"],
-                            "contrasena": sol.get("contrasena", ""),
-                            "rol": sol["rol"],
-                            "icono": sol["icono"],
-                        }
-                    )
-                    datos["solicitudes_extra"].pop(i)
-                    guardar_json(USUARIOS_FILE, datos)
-                    st.success("Usuario extra habilitado.")
-                    st.rerun()
-            with b2:
-                if st.button("Rechazar", key=f"rechazar_extra_{i}"):
-                    datos["solicitudes_extra"].pop(i)
-                    guardar_json(USUARIOS_FILE, datos)
-                    st.rerun()
+    for u in usuarios:
+        st.markdown(f"- **{u['nombre']}** ({u['correo']}) — *{u['rol']}* — Ícono: *{u['icono']}*")
+
+    if cuenta.get("solicitudes_extra"):
+        st.markdown("#### Solicitudes de usuarios extra enviadas")
+        for s in cuenta["solicitudes_extra"]:
+            st.markdown(f"- **{s['nombre']}** ({s['correo']}) — Pendiente de pago y aprobación")
 
 
-def cargar_modulo_trabajo(nombre_seccion):
+def ejecutar_modulo_existente(nombre_seccion):
+    asegurar_db_en_session()
     mapa = {
         "1. Presupuesto y Gastos": "modulos.modulo1",
         "2. Generador IA": "modulos.modulo2",
@@ -661,27 +734,31 @@ def cargar_modulo_trabajo(nombre_seccion):
                 return
         st.info(f"Módulo `{ruta_mod}` cargado.")
     except ModuleNotFoundError:
-        st.warning(f"No se encontró `{ruta_mod}` en la carpeta `modulos/`.")
+        st.warning(f"No se encontró `{ruta_mod}` en `modulos/`.")
     except Exception as exc:
         st.error(f"Error al ejecutar `{ruta_mod}`: {exc}")
 
 
 def main():
-    inicializar_estado()
+    inicializar_estado_limpio_por_sesion()
 
-    # Antes de entrar a la app: estilo limpio difuminado (sin fondos al 25%)
-    if not st.session_state.usuario_activo:
+    if st.session_state.es_super_admin_plataforma:
         aplicar_estilos_pre_app()
-        datos = st.session_state.datos_usuarios
-        if not datos.get("admin_creado") or not datos.get("usuarios"):
-            render_inicio_creacion_admin()
-        else:
-            render_pantalla_perfiles_y_usuarios()
+        render_panel_super_admin_plataforma()
         return
 
-    # Ya adentro en la app: fondos personalizados al 25% + 6 módulos + alertas en pantalla
+    if not st.session_state.usuario_activo:
+        aplicar_estilos_pre_app()
+        cuenta = st.session_state.cuenta_cliente
+        if not cuenta.get("admin_creado") or not cuenta.get("usuarios"):
+            render_paso1_crear_admin_comprador()
+        else:
+            render_paso2_perfiles_y_creacion_abajo()
+        return
+
+    # Adentro de la app: fondos al 25%, navegación superior, 6 módulos y alertas en pantalla
     aplicar_estilos_app_activa(st.session_state.tema_app, st.session_state.fondo_clave)
-    render_barra_superior_y_fondos()
+    render_topbar_usuario_y_fondos()
 
     st.markdown("## PERFECT POINT")
     secciones = [
@@ -691,7 +768,7 @@ def main():
         "4. Eventos y Briefs",
         "5. Resultados y Analítica",
         "6. Almacén Creativo & PDF",
-        "Admin Usuarios",
+        "Usuarios de Cuenta",
     ]
     seleccion = st.radio(
         "Módulos",
@@ -704,15 +781,14 @@ def main():
 
     st.divider()
 
-    col_trabajo, col_alertas = st.columns([3.2, 1.3])
-    with col_trabajo:
-        if seleccion == "Admin Usuarios":
-            render_admin_usuarios_app()
+    c_mod, c_al = st.columns([3.2, 1.3])
+    with c_mod:
+        if seleccion == "Usuarios de Cuenta":
+            render_admin_de_cuenta_comprador()
         else:
-            cargar_modulo_trabajo(seleccion)
-
-    with col_alertas:
-        render_micro_alertas()
+            ejecutar_modulo_existente(seleccion)
+    with c_al:
+        render_micro_alertas_en_pantalla()
 
 
 if __name__ == "__main__":
