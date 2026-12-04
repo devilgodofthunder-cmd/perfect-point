@@ -259,9 +259,6 @@ def inicializar_estado_limpio_por_sesion():
     if "paso_guia_3d" not in st.session_state:
         st.session_state.paso_guia_3d = 0
 
-    if "panel_perfil_beneficios_abierto" not in st.session_state:
-        st.session_state.panel_perfil_beneficios_abierto = False
-
     if "beneficios_activos" not in st.session_state:
         st.session_state.beneficios_activos = list(BENEFICIOS_DISPONIBLES)
 
@@ -781,23 +778,17 @@ def render_barra_funciones_horizontal(secciones_permitidas):
 
 
 def render_topbar_usuario_y_fondos():
-    c_izq, c_der = st.columns([2.2, 3.6])
+    c_izq, c_der = st.columns([2.0, 3.8])
 
     with c_izq:
         u = st.session_state.usuario_activo
         fa_icon = ICONOS_MARKETING.get(u.get("icono", ""), "fa-user-check")
-        p_col, b_col = st.columns([2.7, 0.9])
-        with p_col:
-            pill_html = f"""<div class="pp-user-pill">
+        pill_html = f"""<div class="pp-user-pill">
 <i class="fa-solid {fa_icon}"></i>
 <span>{u["nombre"]}</span>
 <span style="opacity:0.8; font-size:0.78rem;">• {u["rol"]}</span>
 </div>"""
-            st.markdown(pill_html, unsafe_allow_html=True)
-        with b_col:
-            if st.button("⚙️", key="btn_toggle_perfil_priv", help="Gestionar perfiles, beneficios y ocultar información", use_container_width=True):
-                st.session_state.panel_perfil_beneficios_abierto = not st.session_state.panel_perfil_beneficios_abierto
-                st.rerun()
+        st.markdown(pill_html, unsafe_allow_html=True)
 
     with c_der:
         s1, s2, s3, s4, s5 = st.columns([0.95, 1.35, 1.05, 1.05, 0.9])
@@ -841,52 +832,7 @@ def render_topbar_usuario_y_fondos():
                 st.session_state.confirmar_borrar_marca = False
                 st.session_state.guia_holo_3d_abierta = False
                 st.session_state.paso_guia_3d = 0
-                st.session_state.panel_perfil_beneficios_abierto = False
                 st.rerun()
-
-    if st.session_state.panel_perfil_beneficios_abierto:
-        with st.expander("⚙️ Gestión de Perfiles, Beneficios y Ocultar Información", expanded=True):
-            u_act = st.session_state.usuario_activo
-            puede_editar = st.session_state.es_super_admin_plataforma or u_act.get("rol") == "Administrador"
-
-            st.caption(
-                f"Perfil activo: **{u_act.get('nombre')}** ({u_act.get('rol')}). "
-                "Desde aquí puedes asignar beneficios a los perfiles u ocultar información sensible en pantalla."
-            )
-            ocultar_chk = st.checkbox(
-                "🙈 Ocultar información sensible (correos y datos privados) en pantalla",
-                value=st.session_state.ocultar_info_sensible,
-                key="chk_ocultar_info_sensible",
-            )
-            st.session_state.ocultar_info_sensible = ocultar_chk
-
-            st.markdown("**Beneficios del perfil:**")
-            b_cols = st.columns(3)
-            beneficios_sel = []
-            for idx_b, ben in enumerate(BENEFICIOS_DISPONIBLES):
-                with b_cols[idx_b % 3]:
-                    activo_b = ben in st.session_state.beneficios_activos
-                    marcado = st.checkbox(
-                        ben,
-                        value=activo_b,
-                        disabled=not puede_editar,
-                        key=f"ben_perfil_{idx_b}",
-                    )
-                    if marcado:
-                        beneficios_sel.append(ben)
-
-            if puede_editar:
-                st.session_state.beneficios_activos = beneficios_sel
-                u_act["beneficios"] = beneficios_sel
-                u_act["ocultar_sensible"] = ocultar_chk
-                if not st.session_state.es_super_admin_plataforma and st.session_state.id_cuenta_activa:
-                    cta = obtener_cuenta_por_id(st.session_state.id_cuenta_activa)
-                    if cta:
-                        for mu in cta.get("usuarios", []):
-                            if mu.get("id") == u_act.get("id"):
-                                mu["beneficios"] = beneficios_sel
-                                mu["ocultar_sensible"] = ocultar_chk
-                        guardar_cuenta_actualizada(cta)
 
 
 def render_panel_izquierdo_config_y_marcas():

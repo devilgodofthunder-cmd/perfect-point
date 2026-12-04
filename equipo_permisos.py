@@ -23,8 +23,8 @@ def render_seccion_equipo_permisos(
     st.markdown("### 👥 Equipo y Permisos de Acceso")
     if es_super:
         st.caption(
-            "Como **Superadministrador**, estás anclado arriba y no puedes borrarte. "
-            "Haz clic en un espacio con **+** para agregar un perfil nuevo y configurar sus permisos."
+            "Como **Superadministrador**, gestiona los perfiles de cada cuenta. "
+            "En cuentas de usuarios/clientes solo se muestran su Administrador y los perfiles que ellos creen."
         )
     else:
         st.caption(
@@ -61,30 +61,55 @@ def render_seccion_equipo_permisos(
         st.warning("No se encontró la cuenta activa.")
         return
 
+    es_cuenta_propia_super = cuenta.get("id_cuenta") == "cta-super-admin-equipo"
     usuarios = list(cuenta.get("usuarios", []))
     limite_raw = cuenta.get("limite_usuarios", max_usuarios_basico)
     es_ilimitado = es_super or (limite_raw is None)
 
-    super_perfil = {
-        "id": "usr-super-admin-anclado",
-        "nombre": super_admin_usuario,
-        "correo": super_admin_correo,
-        "rol": "Superadministrador",
-        "icono": "Analítica / Métricas",
-        "permisos": list(funciones_base),
-    }
-
-    otros_usuarios = [
+    usuarios_limpios = [
         u for u in usuarios
         if u.get("rol") != "Superadministrador"
         and u.get("correo", "").strip().lower() != super_admin_correo.lower()
     ]
-    lista_ordenada = [super_perfil] + otros_usuarios
+
+    if es_cuenta_propia_super:
+        super_perfil = {
+            "id": "usr-super-admin-anclado",
+            "nombre": super_admin_usuario,
+            "correo": super_admin_correo,
+            "rol": "Superadministrador",
+            "icono": "Analítica / Métricas",
+            "permisos": list(funciones_base),
+        }
+        lista_ordenada = [super_perfil] + usuarios_limpios
+        otros_usuarios = usuarios_limpios
+    else:
+        lista_ordenada = usuarios_limpios
+        otros_usuarios = usuarios_limpios
 
     if es_ilimitado:
         st.info(f"Perfiles en este equipo: **{len(lista_ordenada)} (Ilimitados para Superadministrador)**")
     else:
-        st.info(f"Cupo actual de la cuenta: **{len(otros_usuarios)}/{int(limite_raw)} usuarios de equipo**")
+        st.info(f"Cupo actual de la cuenta: **{len(lista_ordenada)}/{int(limite_raw)} usuarios**")
+
+    with st.expander("🎁 Beneficios del Perfil y Visibilidad de Información (Admin)", expanded=False):
+        ocultar_chk = st.checkbox(
+            "🙈 Ocultar correos y datos sensibles en pantalla",
+            value=st.session_state.ocultar_info_sensible,
+            key="admin_chk_ocultar_info_sensible",
+        )
+        st.session_state.ocultar_info_sensible = ocultar_chk
+        ocultar_priv = ocultar_chk
+
+        st.markdown("**Beneficios activos para este perfil:**")
+        b_cols = st.columns(3)
+        beneficios_sel = []
+        for idx_b, ben in enumerate(beneficios_disponibles):
+            with b_cols[idx_b % 3]:
+                activo_b = ben in st.session_state.beneficios_activos
+                if st.checkbox(ben, value=activo_b, key=f"admin_ben_perfil_{idx_b}"):
+                    beneficios_sel.append(ben)
+        st.session_state.beneficios_activos = beneficios_sel
 
     st.markdown("#### Perfiles del equipo (Estilo Netflix)")
     perfiles_cols = st.columns(3)
@@ -198,24 +223,27 @@ def render_seccion_equipo_permisos(
         correo_mostrado = "••••••@••••••" if ocultar_priv else usr.get("correo", "")
         with st.container(border=True):
             st.markdown(f"**{usr.get('nombre')}** (`{correo_mostrado}`) — *{usr.get('rol')}*")
-            actuales = usr.get("permisos", list(funciones_base))
-            nuevos_perm = []
-            p_cols = st.columns(3)
-            for idx_m, mod_n in enumerate(funciones_base):
-                with p_cols[idx_m % 3]:
-                    checked = st.checkbox(
-                        mod_n,
-                        value=(mod_n in actuales),
-                        key=f"mod_edit_perm_{usr['id']}_{idx_m}",
-                    )
-                    if checked:
-                        nuevos_perm.append(mod_n)
+            if usr.get("rol") == "Administrador":
+                st.caption("El Administrador tiene acceso completo a los módulos de su cuenta.")
+            else:
+                actuales = usr.get("permisos", list(funciones_base))
+                nuevos_perm = []
+                p_cols = st.columns(3)
+                for idx_m, mod_n in enumerate(funciones_base):
+                    with p_cols[idx_m % 3]:
+                        checked = st.checkbox(
+                            mod_n,
+                            value=(mod_n in actuales),
+                            key=f"mod_edit_perm_{usr['id']}_{idx_m}",
+                        )
+                        if checked:
+                            nuevos_perm.append(mod_n)
 
-            if st.button("💾 Guardar cambios de permisos", key=f"mod_save_perm_{usr['id']}_{idx_u}"):
-                if not nuevos_perm:
-                    st.warning("Debe tener al menos un apartado activo.")
-                else:
-                    usr["permisos"] = nuevos_perm
-                    guardar_cuenta_fn(cuenta)
-                    st.success(f"Permisos actualizados para {usr.get('nombre')}.")
-                    st.rerun()
+                if st.button("💾 Guardar cambios de permisos", key=f"mod_save_perm_{usr['id']}_{idx_u}"):
+                    if not nuevos_perm:
+                        st.warning("Debe tener al menos un apartado activo.")
+                    else:
+                        usr["permisos"] = nuevos_perm
+                        guardar_cuenta_fn(cuenta)
+                        st.success(f"Permisos actualizados para {usr.get('nombre')}.")
+                        st.rerun()
