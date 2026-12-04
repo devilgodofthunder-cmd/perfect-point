@@ -29,20 +29,26 @@ ICONOS_MARKETING = {
     "Redes / Comunidad": "fa-hashtag",
 }
 
-CARPETAS_CONFIG = [
-    ("💰 Presupuesto", "#00f5d4"),
-    ("🤖 Creación de Contenido", "#38bdf8"),
-    ("📅 Programación de Publicaciones", "#a855f7"),
-    ("🎪 Eventos", "#f59e0b"),
-    ("📊 Resultados", "#22c55e"),
-    ("📁 Almacén Creativo", "#ec4899"),
-]
-
-CARPETA_ADMIN = ("🔐 Administrar Cuentas", "#ef4444")
+FUNCIONES_COLOR = {
+    "💰 Presupuesto": "#10f5d2",
+    "🤖 Creación de Contenido": "#38bdf8",
+    "📅 Programación de Publicaciones": "#a855f7",
+    "🎪 Eventos": "#f59e0b",
+    "📊 Resultados": "#22c55e",
+    "📁 Almacén Creativo": "#f472b6",
+    "🔐 Administrar Cuentas": "#fb7185",
+}
 
 MODULOS_POR_ROL = {
-    "Superadministrador": [c[0] for c in CARPETAS_CONFIG] + [CARPETA_ADMIN[0]],
-    "Administrador": [c[0] for c in CARPETAS_CONFIG],
+    "Superadministrador": list(FUNCIONES_COLOR.keys()),
+    "Administrador": [
+        "💰 Presupuesto",
+        "🤖 Creación de Contenido",
+        "📅 Programación de Publicaciones",
+        "🎪 Eventos",
+        "📊 Resultados",
+        "📁 Almacén Creativo",
+    ],
     "Editor / Operación": [
         "🤖 Creación de Contenido",
         "📅 Programación de Publicaciones",
@@ -92,7 +98,6 @@ def guardar_json(ruta, data):
 
 
 def asegurar_db_en_session():
-    """Garantiza estructura limpia en st.session_state.db sin datos precargados en presupuesto."""
     datos_guardados = cargar_json(DATOS_MARKETING_FILE, {})
     if not isinstance(datos_guardados, dict):
         datos_guardados = {}
@@ -131,7 +136,6 @@ def asegurar_db_en_session():
     marca_sel = db["marca_activa"]
     st.session_state.marca_activa = marca_sel
 
-    # Sincroniza las listas de la marca activa en la raíz de db para compatibilidad con los módulos
     for k in estructura_marca_vacia():
         db[k] = db["marcas"][marca_sel][k]
 
@@ -182,6 +186,16 @@ def inicializar_estado_limpio_por_sesion():
     if "fondo_clave" not in st.session_state:
         st.session_state.fondo_clave = "Negro sólido"
 
+    # Controles para desplegar/ocultar o dar/quitar espacio entre los 3 paneles
+    if "mostrar_panel_izq" not in st.session_state:
+        st.session_state.mostrar_panel_izq = True
+    if "mostrar_panel_centro" not in st.session_state:
+        st.session_state.mostrar_panel_centro = True
+    if "mostrar_panel_der" not in st.session_state:
+        st.session_state.mostrar_panel_der = True
+    if "modo_espacio" not in st.session_state:
+        st.session_state.modo_espacio = "Equilibrado"
+
 
 def registrar_cuenta_en_super_admin(cuenta):
     cuentas_globales = cargar_json(REGISTRO_COMPRADORES_FILE, [])
@@ -205,7 +219,7 @@ def aplicar_estilos_pre_app():
 <style>
 [data-testid="stSidebar"] { display: none; }
 .stApp {
-    background-color: #000000;
+    background: radial-gradient(circle at 50% 10%, #0d2b27 0%, #070a0a 60%, #000000 100%);
     color: #f8fafc;
 }
 .block-container {
@@ -215,9 +229,9 @@ def aplicar_estilos_pre_app():
 }
 .stButton > button,
 .stFormSubmitButton > button {
-    background-color: #0d3b33 !important;
+    background-color: #0b2d29 !important;
     color: #ffffff !important;
-    border: 1px solid #00ffcc !important;
+    border: 1px solid #10f5d2 !important;
     border-radius: 10px !important;
     font-weight: 700 !important;
     opacity: 1 !important;
@@ -228,15 +242,16 @@ def aplicar_estilos_pre_app():
 }
 .stButton > button:hover,
 .stFormSubmitButton > button:hover {
-    background-color: #135449 !important;
-    border-color: #5effdf !important;
+    background-color: #114740 !important;
+    border-color: #67ffe8 !important;
 }
 .pp-hero-box {
-    background: linear-gradient(135deg, rgba(16, 22, 22, 0.96), rgba(10, 40, 35, 0.88));
-    border: 1px solid rgba(0, 255, 204, 0.35);
+    background: linear-gradient(135deg, rgba(12, 22, 21, 0.96), rgba(10, 48, 43, 0.85));
+    border: 1px solid rgba(16, 245, 210, 0.35);
     border-radius: 18px;
     padding: 20px 24px;
     margin-bottom: 24px;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
 }
 .pp-brand-heading {
     font-size: 2rem;
@@ -247,7 +262,7 @@ def aplicar_estilos_pre_app():
     line-height: 1.15;
 }
 .pp-brand-sub {
-    color: #26ffd4;
+    color: #10f5d2;
     font-size: 0.9rem;
     font-weight: 700;
     letter-spacing: 1.6px;
@@ -255,15 +270,15 @@ def aplicar_estilos_pre_app():
     margin-top: 6px;
 }
 .pp-card-panel {
-    background: #0d1111;
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: #0b1010;
+    border: 1px solid rgba(16, 245, 210, 0.22);
     border-radius: 16px;
     padding: 22px 24px;
     margin-bottom: 20px;
 }
 .pp-nf-card {
-    background: #121818;
-    border: 1px solid rgba(0, 255, 204, 0.28);
+    background: #101717;
+    border: 1px solid rgba(16, 245, 210, 0.3);
     border-radius: 14px;
     padding: 16px 12px;
     text-align: center;
@@ -277,9 +292,9 @@ def aplicar_estilos_pre_app():
     display: flex;
     align-items: center;
     justify-content: center;
-    background: rgba(0, 255, 204, 0.15);
-    border: 1px solid rgba(0, 255, 204, 0.5);
-    color: #00ffcc;
+    background: rgba(16, 245, 210, 0.14);
+    border: 1px solid rgba(16, 245, 210, 0.5);
+    color: #10f5d2;
     font-size: 1.4rem;
 }
 </style>"""
@@ -302,13 +317,13 @@ def aplicar_estilos_app_activa(tema, fondo_clave):
         else:
             fondo_css = "background-image: none; background-color: transparent;"
 
-    bg_card = "rgba(255, 255, 255, 0.94)" if es_claro else "rgba(13, 17, 17, 0.93)"
+    bg_card = "rgba(255, 255, 255, 0.94)" if es_claro else "rgba(11, 16, 16, 0.93)"
     texto_principal = "#090d0c" if es_claro else "#ffffff"
     texto_suave = "#334155" if es_claro else "#cbd5e1"
-    borde_suave = "rgba(15, 23, 42, 0.18)" if es_claro else "rgba(0, 255, 204, 0.25)"
-    acento = "#0f766e" if es_claro else "#00ffcc"
-    btn_bg = "#0f766e" if es_claro else "#0d3b33"
-    btn_bg_hover = "#0d9488" if es_claro else "#135449"
+    borde_suave = "rgba(15, 23, 42, 0.18)" if es_claro else "rgba(16, 245, 210, 0.25)"
+    acento = "#0f766e" if es_claro else "#10f5d2"
+    btn_bg = "#0f766e" if es_claro else "#0b2d29"
+    btn_bg_hover = "#0d9488" if es_claro else "#114740"
 
     css = f"""<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 <style>
@@ -366,13 +381,6 @@ def aplicar_estilos_app_activa(tema, fondo_clave):
 }}
 .pp-user-pill i {{
     color: {acento};
-}}
-.pp-side-box {{
-    background: {bg_card};
-    border: 1px solid {borde_suave};
-    border-radius: 14px;
-    padding: 15px 16px;
-    margin-bottom: 14px;
 }}
 .pp-alerta-card {{
     background: {bg_card};
@@ -451,42 +459,61 @@ def render_titulo_centro_con_logo():
         if logo_b64
         else ""
     )
-    html = f"""<div style="display:flex; align-items:center; gap:12px; margin-bottom:6px;">
+    html = f"""<div style="display:flex; align-items:center; gap:12px; margin-bottom:4px;">
 {logo_img}
 <h2 style="margin:0; font-weight:900; letter-spacing:1px;">PERFECT POINT</h2>
 </div>"""
     st.markdown(html, unsafe_allow_html=True)
 
 
-def render_carpetas_colores(secciones_permitidas):
-    """Muestra las secciones como carpetas de colores y actualiza st.session_state.seccion_activa."""
-    todas_carpetas = CARPETAS_CONFIG + [CARPETA_ADMIN]
-    color_map = {nombre: color for nombre, color in todas_carpetas}
-
+def render_barra_funciones_horizontal(secciones_permitidas):
+    """Barra horizontal limpia tipo video de referencia con acentos de color por función."""
     cols = st.columns(len(secciones_permitidas))
     for idx, nombre_sec in enumerate(secciones_permitidas):
-        color_hex = color_map.get(nombre_sec, "#00f5d4")
+        color_hex = FUNCIONES_COLOR.get(nombre_sec, "#10f5d2")
         activa = st.session_state.seccion_activa == nombre_sec
-        borde_estilo = f"2px solid {color_hex}" if activa else f"1px solid {color_hex}88"
-        fondo_estilo = f"{color_hex}28" if activa else f"{color_hex}12"
-        sombra_estilo = f"0 0 12px {color_hex}55" if activa else "none"
-
-        st.markdown(
-            f"""<div style="
-background:{fondo_estilo};
-border:{borde_estilo};
-border-top:5px solid {color_hex};
-border-radius:8px 12px 10px 10px;
-padding:6px 8px 2px 8px;
-margin-bottom:4px;
-text-align:center;
-box-shadow:{sombra_estilo};
-"><span style="font-size:0.72rem; font-weight:800; color:{color_hex}; letter-spacing:0.5px;">CARPETA</span></div>""",
-            unsafe_allow_html=True,
+        indicador = (
+            f'<div style="height:3px; border-radius:999px; background:{color_hex}; '
+            f'box-shadow:0 0 10px {color_hex}; margin-bottom:5px;"></div>'
+            if activa
+            else f'<div style="height:3px; border-radius:999px; background:{color_hex}44; margin-bottom:5px;"></div>'
         )
-        if st.button(nombre_sec, key=f"carpeta_btn_{idx}_{nombre_sec}", use_container_width=True):
-            st.session_state.seccion_activa = nombre_sec
-            st.rerun()
+        with cols[idx]:
+            st.markdown(indicador, unsafe_allow_html=True)
+            if st.button(nombre_sec, key=f"func_h_{idx}_{nombre_sec}", use_container_width=True):
+                st.session_state.seccion_activa = nombre_sec
+                st.rerun()
+
+
+def render_controles_espacio_y_paneles():
+    """Permite desplegar/ocultar cada apartado y dar o quitar espacio al centro."""
+    with st.expander("📐 Desplegar / Ajustar Espacio de Paneles", expanded=False):
+        c1, c2, c3, c4 = st.columns([1.2, 1.2, 1.2, 1.6])
+        with c1:
+            st.session_state.mostrar_panel_izq = st.checkbox(
+                "Marcas y Token",
+                value=st.session_state.mostrar_panel_izq,
+                key="chk_panel_izq",
+            )
+        with c2:
+            st.session_state.mostrar_panel_centro = st.checkbox(
+                "Centro y Funciones",
+                value=st.session_state.mostrar_panel_centro,
+                key="chk_panel_centro",
+            )
+        with c3:
+            st.session_state.mostrar_panel_der = st.checkbox(
+                "Alertas",
+                value=st.session_state.mostrar_panel_der,
+                key="chk_panel_der",
+            )
+        with c4:
+            st.session_state.modo_espacio = st.selectbox(
+                "Espacio central",
+                ["Equilibrado", "Ampliar Centro", "Compacto"],
+                index=["Equilibrado", "Ampliar Centro", "Compacto"].index(st.session_state.modo_espacio),
+                key="sel_modo_espacio",
+            )
 
 
 def render_paso1_crear_admin_comprador():
@@ -604,7 +631,7 @@ def render_paso2_perfiles_y_creacion_centrada():
 <div class="pp-nf-icon"><i class="fa-solid {fa_icon}"></i></div>
 <div style="font-weight:800; font-size:0.98rem;">{usr["nombre"]}</div>
 <div style="font-size:0.76rem; color:#cbd5e1; word-break:break-word;">{usr["correo"]}</div>
-<div style="font-size:0.74rem; color:#00ffcc; margin-top:4px;">{usr["rol"]}</div>
+<div style="font-size:0.74rem; color:#10f5d2; margin-top:4px;">{usr["rol"]}</div>
 </div>"""
                     st.markdown(tile_html, unsafe_allow_html=True)
                     if st.button(f"Entrar • {usr['nombre']}", key=f"btn_entrar_{usr['id']}", use_container_width=True):
@@ -710,7 +737,6 @@ def render_topbar_usuario_y_fondos():
 
 
 def render_panel_izquierdo_config_y_marcas():
-    """Bloque izquierdo desplegable con Token IA y Gestión/Creación de Marcas."""
     asegurar_db_en_session()
     db = st.session_state.db
 
@@ -767,7 +793,6 @@ def render_panel_izquierdo_config_y_marcas():
 
 
 def render_micro_alertas_en_pantalla():
-    """Bloque derecho desplegable con alertas programadas, autoría, acuse/archivo y borrado."""
     id_cuenta = st.session_state.cuenta_cliente.get("id_cuenta", "default")
     todas_alertas = obtener_alertas_cuenta(id_cuenta)
     datos_alerta = todas_alertas[id_cuenta]
@@ -949,14 +974,37 @@ def main():
 
     aplicar_estilos_app_activa(st.session_state.tema_app, st.session_state.fondo_clave)
     render_topbar_usuario_y_fondos()
+    render_controles_espacio_y_paneles()
 
-    col_left, col_center, col_right = st.columns([1.15, 3.1, 1.25])
+    paneles_visibles = [
+        ("izq", st.session_state.mostrar_panel_izq),
+        ("centro", st.session_state.mostrar_panel_centro),
+        ("der", st.session_state.mostrar_panel_der),
+    ]
+    activos = [p[0] for p in paneles_visibles if p[1]]
 
-    with col_left:
-        render_panel_izquierdo_config_y_marcas()
+    if not activos:
+        st.info("Todos los paneles están ocultos. Abre 'Desplegar / Ajustar Espacio de Paneles' arriba para mostrarlos.")
+        return
 
-    with col_center:
-        with st.expander("📂 Información Principal y Carpetas de PERFECT POINT", expanded=True):
+    modo = st.session_state.modo_espacio
+    if len(activos) == 3:
+        pesos = [1.0, 3.4, 1.15] if modo == "Ampliar Centro" else ([1.3, 2.7, 1.35] if modo == "Compacto" else [1.15, 3.1, 1.25])
+    elif len(activos) == 2:
+        pesos = [1.2, 3.8] if "centro" in activos else [1.0, 1.0]
+    else:
+        pesos = [1.0]
+
+    columnas = st.columns(pesos)
+    idx_col = 0
+
+    if st.session_state.mostrar_panel_izq:
+        with columnas[idx_col]:
+            render_panel_izquierdo_config_y_marcas()
+        idx_col += 1
+
+    if st.session_state.mostrar_panel_centro:
+        with columnas[idx_col]:
             render_titulo_centro_con_logo()
             marca_actual = st.session_state.db.get("marca_activa", "")
             if marca_actual:
@@ -967,17 +1015,19 @@ def main():
             if st.session_state.seccion_activa not in secciones:
                 st.session_state.seccion_activa = secciones[0]
 
-            render_carpetas_colores(secciones)
+            render_barra_funciones_horizontal(secciones)
             st.divider()
 
             seleccion = st.session_state.seccion_activa
-            if seleccion == CARPETA_ADMIN[0] and st.session_state.es_super_admin_plataforma:
+            if seleccion == "🔐 Administrar Cuentas" and st.session_state.es_super_admin_plataforma:
                 render_admin_cuentas_super_admin()
             else:
                 ejecutar_modulo_existente(seleccion)
+        idx_col += 1
 
-    with col_right:
-        render_micro_alertas_en_pantalla()
+    if st.session_state.mostrar_panel_der:
+        with columnas[idx_col]:
+            render_micro_alertas_en_pantalla()
 
 
 if __name__ == "__main__":
