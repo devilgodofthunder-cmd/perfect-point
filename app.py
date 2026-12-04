@@ -15,8 +15,10 @@ ALERTAS_FILE = "alertas_perfect_point.json"
 REGISTRO_COMPRADORES_FILE = "cuentas_clientes_pp.json"
 MAX_USUARIOS_PLAN_BASICO = 3
 
-# Credenciales de acceso exclusivo para TI (Super Administrador de toda la plataforma)
-SUPER_ADMIN_CLAVE = os.environ.get("PP_SUPER_ADMIN_KEY", "POINTGRID-SUPER-2026")
+# Credenciales de superadministrador de la plataforma (reconocimiento silencioso)
+SUPER_ADMIN_USUARIO = "Luis Gonzalez"
+SUPER_ADMIN_CORREO = "contacto@pointgridmx.com"
+SUPER_ADMIN_PASS = "perfectpoint8290"
 
 ICONOS_MARKETING = {
     "Megáfono / Campañas": "fa-bullhorn",
@@ -51,7 +53,6 @@ def guardar_json(ruta, data):
 
 
 def asegurar_db_en_session():
-    """Garantiza que st.session_state.db exista para evitar errores como 'has no attribute db'."""
     if "db" not in st.session_state or st.session_state.db is None:
         datos_guardados = cargar_json("datos_marketing.json", {})
         try:
@@ -63,7 +64,6 @@ def asegurar_db_en_session():
         except Exception:
             pass
 
-        # Estructura fallback compatible con diccionarios o acceso por atributos
         class _DBFallback(dict):
             def __getattr__(self, name):
                 return self.get(name)
@@ -77,11 +77,9 @@ def asegurar_db_en_session():
 
 
 def inicializar_estado_limpio_por_sesion():
-    """Cada nueva sesión arranca limpia (sin datos personales precargados)."""
     asegurar_db_en_session()
 
     if "cuenta_cliente" not in st.session_state:
-        # Cada visitante/comprador empieza con su propia cuenta vacía en sesión
         st.session_state.cuenta_cliente = {
             "id_cuenta": f"cta-{int(datetime.now().timestamp())}",
             "admin_creado": False,
@@ -89,7 +87,6 @@ def inicializar_estado_limpio_por_sesion():
             "limite_usuarios": MAX_USUARIOS_PLAN_BASICO,
             "usuarios": [],
             "solicitudes_extra": [],
-            "es_demo": True,
         }
 
     if "usuario_activo" not in st.session_state:
@@ -141,7 +138,6 @@ def inicializar_estado_limpio_por_sesion():
 
 
 def registrar_cuenta_en_super_admin(cuenta):
-    """Guarda un resumen de la cuenta del comprador para que tú (Super Admin) la gestiones."""
     cuentas_globales = cargar_json(REGISTRO_COMPRADORES_FILE, [])
     admin_u = cuenta.get("admin_usuario") or {}
     registro = {
@@ -366,7 +362,7 @@ def aplicar_estilos_app_activa(tema, fondo_archivo):
 
 
 def render_encabezado_grande():
-    """Logo grande y destacado junto al título PERFECT POINT."""
+    """Logo integrado sin cuadro blanco sobre el fondo."""
     logo_b64 = img_a_base64("LOGO Y TARJETAS POINT GRID (1).png")
     st.markdown('<div class="pp-hero-box">', unsafe_allow_html=True)
     c_logo, c_txt = st.columns([1.2, 4.8])
@@ -374,7 +370,7 @@ def render_encabezado_grande():
         if logo_b64:
             st.markdown(
                 f'<img src="data:image/png;base64,{logo_b64}" '
-                f'style="width:128px; height:128px; object-fit:contain; border-radius:16px; background:#ffffff; padding:6px;" '
+                f'style="width:128px; height:128px; object-fit:contain; mix-blend-mode:screen;" '
                 f'alt="Logo PERFECT POINT">',
                 unsafe_allow_html=True,
             )
@@ -389,33 +385,20 @@ def render_encabezado_grande():
     st.markdown("</div>", unsafe_allow_html=True)
 
 
-def render_acceso_super_admin_modal():
-    """Acceso privado para el dueño de la plataforma (gestiona todas las cuentas vendidas y cupos)."""
-    with st.expander("Acceso Super Administrador de la Plataforma (Dueño)", expanded=False):
-        clave = st.text_input("Clave de Super Administrador", type="password", key="clave_super_admin")
-        if st.button("Entrar como Super Administrador"):
-            if clave == SUPER_ADMIN_CLAVE:
-                st.session_state.es_super_admin_plataforma = True
-                st.rerun()
-            else:
-                st.error("Clave de Super Administrador incorrecta.")
-
-
 def render_panel_super_admin_plataforma():
-    """Panel exclusivo del dueño de la app para administrar todas las cuentas y usuarios extra."""
     render_encabezado_grande()
-    st.markdown("### Super Administrador — Gestión de Cuentas y Usuarios")
+    st.markdown("### Gestión de Cuentas y Cupos")
     col_top1, col_top2 = st.columns([3, 1])
     with col_top1:
-        st.caption("Administra cuentas activas, confirma pagos y amplía el cupo de usuarios por cliente.")
+        st.caption(f"Sesión activa: {SUPER_ADMIN_USUARIO} ({SUPER_ADMIN_CORREO})")
     with col_top2:
-        if st.button("Salir de Super Admin", use_container_width=True):
+        if st.button("Cerrar sesión", use_container_width=True):
             st.session_state.es_super_admin_plataforma = False
             st.rerun()
 
     cuentas = cargar_json(REGISTRO_COMPRADORES_FILE, [])
     if not cuentas:
-        st.info("Aún no hay cuentas de compradores registradas en este entorno.")
+        st.info("Aún no hay cuentas de clientes registradas.")
     else:
         for idx, cta in enumerate(cuentas):
             with st.container(border=True):
@@ -428,7 +411,7 @@ def render_panel_super_admin_plataforma():
                     f"Actualizado: {cta.get('actualizado')}"
                 )
                 nuevo_lim = st.number_input(
-                    "Ajustar límite de usuarios de esta cuenta",
+                    "Límite de usuarios de esta cuenta",
                     min_value=1,
                     max_value=100,
                     value=int(cta.get("limite_usuarios", 3)),
@@ -444,9 +427,8 @@ def render_panel_super_admin_plataforma():
 
 
 def render_paso1_crear_admin_comprador():
-    """Pantalla limpia inicial para que cada comprador/prospecto cree su usuario administrador de cuenta."""
+    """Pantalla inicial limpia: sin 'Ícono de marketing' y con reconocimiento silencioso del superadministrador."""
     render_encabezado_grande()
-    render_acceso_super_admin_modal()
 
     col_l, col_c, col_r = st.columns([1, 2.2, 1])
     with col_c:
@@ -454,27 +436,35 @@ def render_paso1_crear_admin_comprador():
         st.markdown("### Crea tu Usuario Administrador")
         st.caption(
             "Inicia tu espacio de **PERFECT POINT** como nuevo usuario/demo. "
-            "Tu plan base incluye **3 usuarios** (tú como administrador de tu cuenta + 2 usuarios)."
+            "El plan base incluye **3 usuarios** (el administrador de tu cuenta + 2 usuarios)."
         )
 
         with st.form("form_crear_admin_cliente"):
-            nombre = st.text_input("Nombre o Marca / Agencia", placeholder="Ej. Mi Marca / Nombre del Administrador")
+            nombre = st.text_input("Nombre de Usuario o Marca / Agencia", placeholder="Ej. Tu Nombre / Marca")
             correo = st.text_input("Correo electrónico", placeholder="admin@tumarca.com")
-            password = st.text_input("Contraseña", type="password", placeholder="Crea una contraseña")
-            icono = st.selectbox("Ícono de marketing", list(ICONOS_MARKETING.keys()))
-            guardar = st.form_submit_button("Crear Administrador de Cuenta", use_container_width=True)
+            password = st.text_input("Contraseña", type="password", placeholder="Ingresa tu contraseña")
+            guardar = st.form_submit_button("Ingresar / Crear Administrador", use_container_width=True)
 
             if guardar:
-                if not nombre.strip() or not correo.strip() or not password.strip():
+                correo_limpio = correo.strip().lower()
+                pass_limpia = password.strip()
+                nombre_limpio = nombre.strip()
+
+                # Reconocimiento silencioso de superadministrador
+                if correo_limpio == SUPER_ADMIN_CORREO.lower() and pass_limpia == SUPER_ADMIN_PASS:
+                    st.session_state.es_super_admin_plataforma = True
+                    st.rerun()
+
+                if not nombre_limpio or not correo_limpio or not pass_limpia:
                     st.warning("Completa nombre, correo y contraseña.")
                 else:
                     admin_perfil = {
                         "id": "usr-admin-1",
-                        "nombre": nombre.strip(),
+                        "nombre": nombre_limpio,
                         "correo": correo.strip(),
-                        "password": password.strip(),
-                        "rol": "Administrador de Cuenta",
-                        "icono": icono,
+                        "password": pass_limpia,
+                        "rol": "Administrador",
+                        "icono": "Analítica / Métricas",
                     }
                     cuenta = st.session_state.cuenta_cliente
                     cuenta["admin_creado"] = True
@@ -487,16 +477,14 @@ def render_paso1_crear_admin_comprador():
 
 
 def render_paso2_perfiles_y_creacion_abajo():
-    """Arriba: perfil administrador ya creado. Abajo: perfiles estilo Netflix + creación de usuarios."""
+    """Arriba: perfil administrador ya creado. Abajo: perfiles estilo Netflix + creación de usuarios con íconos de marketing."""
     render_encabezado_grande()
-    render_acceso_super_admin_modal()
 
     cuenta = st.session_state.cuenta_cliente
     admin_u = cuenta.get("admin_usuario") or {}
     usuarios = cuenta.get("usuarios", [])
     limite = cuenta.get("limite_usuarios", MAX_USUARIOS_PLAN_BASICO)
 
-    # 1. Bloque superior: confirmación del Administrador creado
     st.markdown('<div class="pp-card-panel">', unsafe_allow_html=True)
     c_info, c_reset = st.columns([3.5, 1.5])
     with c_info:
@@ -512,10 +500,9 @@ def render_paso2_perfiles_y_creacion_abajo():
             st.rerun()
     st.markdown("</div>", unsafe_allow_html=True)
 
-    # 2. Bloque inferior interactivo estilo Netflix: elegir perfil y crear usuarios ahí mismo
     st.markdown('<div class="pp-card-panel">', unsafe_allow_html=True)
     st.markdown("### ¿Quién va a entrar? Perfiles de tu cuenta")
-    st.caption("Selecciona un perfil para ingresar a **PERFECT POINT** o crea tus usuarios (hasta 3 en el plan base).")
+    st.caption("Selecciona un perfil para ingresar a **PERFECT POINT** o crea los demás usuarios de tu cuenta (hasta 3 en el plan base).")
 
     if usuarios:
         cols = st.columns(min(len(usuarios), 3))
@@ -569,7 +556,7 @@ def render_paso2_perfiles_y_creacion_abajo():
                 registrar_cuenta_en_super_admin(cuenta)
                 st.error(
                     f"Alcanzaste el límite de {limite} usuarios del plan básico. "
-                    "Se envió la solicitud de usuario adicional (con costo extra) al Super Administrador para aprobarla tras confirmar el pago."
+                    "Se registró la solicitud de usuario adicional (con costo extra) para aprobarla tras confirmar el pago."
                 )
             else:
                 nuevo_u = {
@@ -589,7 +576,6 @@ def render_paso2_perfiles_y_creacion_abajo():
 
 
 def render_topbar_usuario_y_fondos():
-    """Arriba a la izquierda: usuario activo. Arriba a la derecha: personalización de fondos al 25%."""
     c_izq, c_der = st.columns([2.2, 2.8])
 
     with c_izq:
@@ -631,7 +617,6 @@ def render_topbar_usuario_y_fondos():
 
 
 def render_micro_alertas_en_pantalla():
-    """Micro-pantallas en la misma vista con foquito luminoso verde, amarillo o rojo."""
     st.markdown("### Alertas en Pantalla")
     alertas = st.session_state.alertas_sesion
 
@@ -692,7 +677,6 @@ def render_micro_alertas_en_pantalla():
 
 
 def render_admin_de_cuenta_comprador():
-    """Gestión de usuarios de la cuenta del comprador (máx. 3 en plan base + solicitud de extra)."""
     cuenta = st.session_state.cuenta_cliente
     usuarios = cuenta.get("usuarios", [])
     limite = cuenta.get("limite_usuarios", MAX_USUARIOS_PLAN_BASICO)
@@ -700,7 +684,7 @@ def render_admin_de_cuenta_comprador():
     st.markdown("### Usuarios de tu Cuenta")
     st.info(
         f"Plan base: **{len(usuarios)}/{limite} usuarios activos**. "
-        "Si requieres más de 3 usuarios, se registra la solicitud con costo extra para aprobación del Super Administrador."
+        "Si requieres más de 3 usuarios, se registra la solicitud con costo extra."
     )
 
     for u in usuarios:
@@ -756,7 +740,6 @@ def main():
             render_paso2_perfiles_y_creacion_abajo()
         return
 
-    # Adentro de la app: fondos al 25%, navegación superior, 6 módulos y alertas en pantalla
     aplicar_estilos_app_activa(st.session_state.tema_app, st.session_state.fondo_clave)
     render_topbar_usuario_y_fondos()
 
