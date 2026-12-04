@@ -1,6 +1,7 @@
 import base64
 import json
 import os
+import urllib.parse
 from datetime import datetime
 import streamlit as st
 import streamlit.components.v1 as components
@@ -16,6 +17,9 @@ REGISTRO_COMPRADORES_FILE = "cuentas_clientes_pp.json"
 ALERTAS_POR_CUENTA_FILE = "alertas_por_cuenta.json"
 DATOS_MARKETING_FILE = "datos_marketing.json"
 MAX_USUARIOS_PLAN_BASICO = 3
+
+SOPORTE_WHATSAPP_NUMERO = "525667462837"
+SOPORTE_WHATSAPP_MENSAJE = "hola necesito soporte para perfet point"
 
 SUPER_ADMIN_USUARIO = "Luis Gonzalez"
 SUPER_ADMIN_CORREO = "contacto@pointgridmx.com"
@@ -90,6 +94,11 @@ def cargar_json(ruta, default):
 def guardar_json(ruta, data):
     with open(ruta, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
+
+
+def url_soporte_whatsapp():
+    texto_codificado = urllib.parse.quote(SOPORTE_WHATSAPP_MENSAJE)
+    return f"https://wa.me/{SOPORTE_WHATSAPP_NUMERO}?text={texto_codificado}"
 
 
 def asegurar_db_en_session():
@@ -243,6 +252,7 @@ def autenticar_usuario_directo(correo_in, pass_in):
                 "permisos": list(FUNCIONES_BASE),
                 "beneficios": list(BENEFICIOS_DISPONIBLES),
                 "ocultar_sensible": False,
+                "guia_vista": True,
             },
             "super-admin-global",
             True,
@@ -258,6 +268,7 @@ def autenticar_usuario_directo(correo_in, pass_in):
                 if "beneficios" not in usr_copia or not isinstance(usr_copia["beneficios"], list):
                     usr_copia["beneficios"] = list(BENEFICIOS_DISPONIBLES)
                 usr_copia.setdefault("ocultar_sensible", False)
+                usr_copia.setdefault("guia_vista", True)
                 return usr_copia, cta.get("id_cuenta"), False
 
     return None, None, False
@@ -294,7 +305,8 @@ def aplicar_estilos_pre_app():
     max-width: 1140px;
 }
 .stButton > button,
-.stFormSubmitButton > button {
+.stFormSubmitButton > button,
+.stLinkButton > a {
     background-color: #0b2d29 !important;
     color: #ffffff !important;
     border: 1px solid #10f5d2 !important;
@@ -303,11 +315,13 @@ def aplicar_estilos_pre_app():
     opacity: 1 !important;
 }
 .stButton > button *,
-.stFormSubmitButton > button * {
+.stFormSubmitButton > button *,
+.stLinkButton > a * {
     color: #ffffff !important;
 }
 .stButton > button:hover,
-.stFormSubmitButton > button:hover {
+.stFormSubmitButton > button:hover,
+.stLinkButton > a:hover {
     background-color: #114740 !important;
     border-color: #67ffe8 !important;
 }
@@ -395,7 +409,8 @@ def aplicar_estilos_app_activa(tema, fondo_clave):
     padding-bottom: 3rem;
 }}
 .stButton > button,
-.stFormSubmitButton > button {{
+.stFormSubmitButton > button,
+.stLinkButton > a {{
     background-color: {btn_bg} !important;
     color: #ffffff !important;
     border: 1px solid {acento} !important;
@@ -404,11 +419,13 @@ def aplicar_estilos_app_activa(tema, fondo_clave):
     opacity: 1 !important;
 }}
 .stButton > button *,
-.stFormSubmitButton > button * {{
+.stFormSubmitButton > button *,
+.stLinkButton > a * {{
     color: #ffffff !important;
 }}
 .stButton > button:hover,
-.stFormSubmitButton > button:hover {{
+.stFormSubmitButton > button:hover,
+.stLinkButton > a:hover {{
     background-color: {btn_bg_hover} !important;
     color: #ffffff !important;
 }}
@@ -426,6 +443,26 @@ def aplicar_estilos_app_activa(tema, fondo_clave):
 }}
 .pp-user-pill i {{
     color: {acento};
+}}
+.pp-netflix-card {{
+    background: {bg_card};
+    border: 1px solid {borde_suave};
+    border-radius: 14px;
+    padding: 14px 16px;
+    margin-bottom: 12px;
+}}
+.pp-netflix-avatar {{
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(16, 245, 210, 0.14);
+    border: 1px solid {acento};
+    color: {acento};
+    font-size: 1.15rem;
+    flex-shrink: 0;
 }}
 .pp-holo-stage {{
     position: relative;
@@ -527,7 +564,6 @@ def render_encabezado_grande():
 
 
 def render_guia_holograma_3d():
-    """Muestra la guía interactiva en modo holograma 3D con flechas y recuadros explicativos."""
     if not st.session_state.guia_holo_3d_abierta:
         return
 
@@ -557,9 +593,9 @@ Anexa tu API Key en <b>Configuración</b> para integrarla a tu CRM y apoyar func
 </div>
 </div>
 <div class="pp-holo-node">
-<div><span class="pp-holo-arrow">↙</span><b>Personaliza Fondos y Perfil</b></div>
+<div><span class="pp-holo-arrow">↙</span><b>Personaliza Fondos y Beneficios</b></div>
 <div style="font-size:0.84rem; color:#cbd5e1; margin-top:4px;">
-Cambia entre <b>Negro sólido</b> o fondos personalizados, ajusta tema y gestiona beneficios u ocultar información desde tu perfil.
+Cambia entre <b>Negro sólido</b> o fondos personalizados, ajusta tema y administra beneficios o privacidad desde tu perfil.
 </div>
 </div>""",
             unsafe_allow_html=True,
@@ -593,7 +629,7 @@ Crea tantas alertas como necesites con foquito verde, amarillo o rojo y recibe n
 <div class="pp-holo-node">
 <div><span class="pp-holo-arrow">↑</span><b>Videollamada Interna de Equipo</b></div>
 <div style="font-size:0.84rem; color:#cbd5e1; margin-top:4px;">
-Abre <b>📹 Sala Equipo</b> arriba para hacer videollamadas exclusivas con tu equipo de trabajo dentro de la app.
+Abre <b>📹 Sala Equipo</b> arriba para lanzar videollamadas internas de tu equipo sin límite de demostración embebida.
 </div>
 </div>""",
             unsafe_allow_html=True,
@@ -601,6 +637,16 @@ Abre <b>📹 Sala Equipo</b> arriba para hacer videollamadas exclusivas con tu e
 
     if st.button("Cerrar Guía Holograma 3D", key="btn_cerrar_guia_holo"):
         st.session_state.guia_holo_3d_abierta = False
+        u_act = st.session_state.usuario_activo
+        if u_act:
+            u_act["guia_vista"] = True
+            if not st.session_state.es_super_admin_plataforma and st.session_state.id_cuenta_activa:
+                cta = obtener_cuenta_por_id(st.session_state.id_cuenta_activa)
+                if cta:
+                    for mu in cta.get("usuarios", []):
+                        if mu.get("id") == u_act.get("id"):
+                            mu["guia_vista"] = True
+                    guardar_cuenta_actualizada(cta)
         st.rerun()
 
     st.markdown("</div>", unsafe_allow_html=True)
@@ -632,6 +678,7 @@ def render_portada_acceso_directo():
                             st.session_state.es_super_admin_plataforma = es_sa
                             st.session_state.beneficios_activos = list(usr_ok.get("beneficios", BENEFICIOS_DISPONIBLES))
                             st.session_state.ocultar_info_sensible = bool(usr_ok.get("ocultar_sensible", False))
+                            st.session_state.guia_holo_3d_abierta = not bool(usr_ok.get("guia_vista", True))
                             permitidos = obtener_secciones_usuario(usr_ok, es_sa)
                             st.session_state.seccion_activa = permitidos[0] if permitidos else FUNCIONES_BASE[0]
                             st.rerun()
@@ -678,6 +725,7 @@ def render_portada_acceso_directo():
                                 "permisos": list(FUNCIONES_BASE),
                                 "beneficios": list(BENEFICIOS_DISPONIBLES),
                                 "ocultar_sensible": False,
+                                "guia_vista": False,
                             }
                             nueva_cuenta = {
                                 "id_cuenta": id_nueva,
@@ -697,6 +745,7 @@ def render_portada_acceso_directo():
                             st.session_state.es_super_admin_plataforma = False
                             st.session_state.beneficios_activos = list(BENEFICIOS_DISPONIBLES)
                             st.session_state.ocultar_info_sensible = False
+                            st.session_state.guia_holo_3d_abierta = True
                             st.session_state.seccion_activa = FUNCIONES_BASE[0]
                             st.rerun()
 
@@ -751,12 +800,12 @@ def render_barra_funciones_horizontal(secciones_permitidas):
 
 
 def render_topbar_usuario_y_fondos():
-    c_izq, c_der = st.columns([2.1, 3.6])
+    c_izq, c_der = st.columns([2.0, 4.1])
 
     with c_izq:
         u = st.session_state.usuario_activo
         fa_icon = ICONOS_MARKETING.get(u.get("icono", ""), "fa-user-check")
-        p_col, b_col = st.columns([2.4, 1.3])
+        p_col, b_col = st.columns([2.35, 1.45])
         with p_col:
             pill_html = f"""<div class="pp-user-pill">
 <i class="fa-solid {fa_icon}"></i>
@@ -765,12 +814,12 @@ def render_topbar_usuario_y_fondos():
 </div>"""
             st.markdown(pill_html, unsafe_allow_html=True)
         with b_col:
-            if st.button("⚙️ Perfil / Priv.", key="btn_toggle_perfil_priv", use_container_width=True):
+            if st.button("🎁 Beneficios", key="btn_toggle_perfil_priv", use_container_width=True):
                 st.session_state.panel_perfil_beneficios_abierto = not st.session_state.panel_perfil_beneficios_abierto
                 st.rerun()
 
     with c_der:
-        s1, s2, s3, s4, s5 = st.columns([0.95, 1.35, 1.05, 1.05, 0.95])
+        s1, s2, s3, s4, s5, s6 = st.columns([0.9, 1.25, 1.0, 1.0, 1.0, 0.85])
         with s1:
             nuevo_tema = st.selectbox(
                 "Modo",
@@ -805,6 +854,8 @@ def render_topbar_usuario_y_fondos():
                 st.session_state.sala_equipo_abierta = not st.session_state.sala_equipo_abierta
                 st.rerun()
         with s5:
+            st.link_button("💬 Soporte WA", url_soporte_whatsapp(), use_container_width=True)
+        with s6:
             if st.button("Salir", use_container_width=True):
                 st.session_state.usuario_activo = None
                 st.session_state.id_cuenta_activa = None
@@ -817,21 +868,22 @@ def render_topbar_usuario_y_fondos():
                 st.rerun()
 
     if st.session_state.panel_perfil_beneficios_abierto:
-        with st.expander("⚙️ Gestión de Perfil, Beneficios y Visibilidad de Información", expanded=True):
+        with st.expander("🎁 Beneficios del Perfil y Visibilidad de Información", expanded=True):
             u_act = st.session_state.usuario_activo
             puede_editar_beneficios = st.session_state.es_super_admin_plataforma or u_act.get("rol") == "Administrador"
 
             st.caption(
-                f"Perfil: **{u_act.get('nombre')}** ({u_act.get('correo')}) — Rol: **{u_act.get('rol')}**"
+                f"Perfil: **{u_act.get('nombre')}** — Rol: **{u_act.get('rol')}**. "
+                "Aquí defines qué beneficios tiene este perfil y si ocultas correos/datos sensibles en pantalla."
             )
             ocultar_chk = st.checkbox(
-                "🙈 Ocultar información sensible en pantalla (correo y datos sensibles del perfil)",
+                "🙈 Ocultar correos y datos sensibles en las vistas de administración",
                 value=st.session_state.ocultar_info_sensible,
                 key="chk_ocultar_info_sensible",
             )
             st.session_state.ocultar_info_sensible = ocultar_chk
 
-            st.markdown("**🎁 Beneficios asignados al perfil:**")
+            st.markdown("**Beneficios activos para este perfil:**")
             b_cols = st.columns(2)
             beneficios_sel = []
             for idx_b, ben in enumerate(BENEFICIOS_DISPONIBLES):
@@ -858,15 +910,12 @@ def render_topbar_usuario_y_fondos():
                                 mu["beneficios"] = beneficios_sel
                                 mu["ocultar_sensible"] = ocultar_chk
                         guardar_cuenta_actualizada(cta)
-                st.caption("Beneficios y visibilidad guardados para este perfil.")
-            else:
-                st.caption("Solo el Administrador o Superadministrador puede modificar los beneficios de un perfil.")
 
     if st.session_state.sala_equipo_abierta:
         with st.expander("📹 Sala Interna de Videollamada de Equipo", expanded=True):
             st.caption(
-                "Videollamada privada interna para integrantes del equipo con el mismo código de sala. "
-                "Asegúrate de permitir cámara y micrófono en tu navegador."
+                "Para evitar el aviso de demostración de 5 minutos al incrustar `meet.jit.si` en `iframe`, "
+                "abre la sala en pestaña/ventana propia o conecta aquí tu propia app/servidor enlazado a tus repositorios."
             )
             col_cod, col_usr = st.columns([2.2, 1.8])
             with col_cod:
@@ -882,7 +931,7 @@ def render_topbar_usuario_y_fondos():
 
             sala_slug = "".join(ch if ch.isalnum() or ch in ("-", "_") else "-" for ch in st.session_state.codigo_sala_equipo)
             room_url = f"https://meet.jit.si/PerfectPoint-{sala_slug}"
-            components.iframe(room_url, height=440, scrolling=True)
+            st.link_button("🚀 Abrir Sala Completa en Nueva Pestaña (Sin límite de demo embebida)", room_url, use_container_width=True)
 
 
 def render_panel_izquierdo_config_y_marcas():
@@ -1021,6 +1070,26 @@ def render_gestion_equipo_y_permisos():
     else:
         st.info(f"Cupo actual de la cuenta: **{len(usuarios)}/{int(limite_raw)} usuarios**")
 
+    st.markdown("#### Perfiles del equipo (Estilo Netflix)")
+    perfiles_cols = st.columns(3)
+    for idx_n, usr_n in enumerate(usuarios):
+        fa_i = ICONOS_MARKETING.get(usr_n.get("icono", ""), "fa-user-check")
+        cor_vis = "••••••@••••••" if ocultar_priv else usr_n.get("correo", "")
+        with perfiles_cols[idx_n % 3]:
+            st.markdown(
+                f"""<div class="pp-netflix-card">
+<div style="display:flex; align-items:center; gap:12px;">
+<div class="pp-netflix-avatar"><i class="fa-solid {fa_i}"></i></div>
+<div>
+<div style="font-weight:800; font-size:0.96rem;">{usr_n.get("nombre", "Usuario")}</div>
+<div style="font-size:0.78rem; opacity:0.8;">{usr_n.get("rol", "Miembro de Equipo")}</div>
+<div style="font-size:0.74rem; opacity:0.65;">{cor_vis}</div>
+</div>
+</div>
+</div>""",
+                unsafe_allow_html=True,
+            )
+
     with st.expander("➕ Crear nuevo usuario y definir sus permisos", expanded=True):
         with st.form("form_crear_miembro_permisos", clear_on_submit=True):
             c1, c2 = st.columns(2)
@@ -1071,6 +1140,7 @@ def render_gestion_equipo_y_permisos():
                         "permisos": permisos_elegidos,
                         "beneficios": list(BENEFICIOS_DISPONIBLES),
                         "ocultar_sensible": False,
+                        "guia_vista": False,
                     }
                     cuenta["usuarios"].append(nuevo_u)
                     guardar_cuenta_actualizada(cuenta)
