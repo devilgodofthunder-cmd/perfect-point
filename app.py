@@ -14,7 +14,6 @@ st.set_page_config(
 REGISTRO_COMPRADORES_FILE = "cuentas_clientes_pp.json"
 MAX_USUARIOS_PLAN_BASICO = 3
 
-# Credenciales de superadministrador de la plataforma (reconocimiento silencioso)
 SUPER_ADMIN_USUARIO = "Luis Gonzalez"
 SUPER_ADMIN_CORREO = "contacto@pointgridmx.com"
 SUPER_ADMIN_PASS = "perfectpoint8290"
@@ -153,122 +152,99 @@ def registrar_cuenta_en_super_admin(cuenta):
     guardar_json(REGISTRO_COMPRADORES_FILE, cuentas_globales)
 
 
-def css_botones_seguro(es_claro=False):
-    btn_bg = "#0f766e" if es_claro else "#0f2e29"
-    btn_bg_hover = "#0d9488" if es_claro else "#14473f"
-    btn_txt = "#ffffff" if es_claro else "#e6fff9"
-    btn_borde = "#0f766e" if es_claro else "#00ffcc"
-    return f"""
-        .stButton > button,
-        .stFormSubmitButton > button {{
-            background-color: {btn_bg} !important;
-            color: {btn_txt} !important;
-            border: 1px solid {btn_borde} !important;
-            border-radius: 10px !important;
-            font-weight: 700 !important;
-            opacity: 1 !important;
-        }}
-        .stButton > button *,
-        .stFormSubmitButton > button * {{
-            color: {btn_txt} !important;
-        }}
-        .stButton > button:hover,
-        .stFormSubmitButton > button:hover {{
-            background-color: {btn_bg_hover} !important;
-            color: #ffffff !important;
-            border-color: #00ffcc !important;
-        }}
-    """
-
-
 def aplicar_estilos_pre_app():
-    st.markdown(
-        f"""
-        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
-        <style>
-            [data-testid="stSidebar"] {{ display: none; }}
-
-            .stApp {{
-                background: radial-gradient(circle at 50% 10%, #142f2a 0%, #090c0c 58%, #050606 100%);
-                color: #f4f7f6;
-            }}
-
-            .block-container {{
-                padding-top: 1.4rem;
-                padding-bottom: 2.5rem;
-                max-width: 1120px;
-            }}
-
-            {css_botones_seguro(es_claro=False)}
-
-            .pp-hero-box {{
-                background: linear-gradient(135deg, rgba(15, 24, 23, 0.92), rgba(12, 48, 42, 0.75));
-                border: 1px solid rgba(0, 255, 204, 0.3);
-                border-radius: 20px;
-                padding: 22px 26px;
-                backdrop-filter: blur(12px);
-                margin-bottom: 20px;
-                box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
-            }}
-
-            .pp-brand-heading {{
-                font-size: 2.1rem;
-                font-weight: 900;
-                letter-spacing: 1.5px;
-                color: #ffffff;
-                margin: 0;
-                line-height: 1.1;
-            }}
-
-            .pp-brand-sub {{
-                color: #00ffcc;
-                font-size: 0.92rem;
-                font-weight: 700;
-                letter-spacing: 2px;
-                text-transform: uppercase;
-                margin-top: 6px;
-            }}
-
-            .pp-card-panel {{
-                background: rgba(15, 18, 18, 0.88);
-                border: 1px solid rgba(255, 255, 255, 0.1);
-                border-radius: 16px;
-                padding: 20px 22px;
-                backdrop-filter: blur(12px);
-                margin-bottom: 16px;
-            }}
-
-            .pp-nf-card {{
-                background: rgba(20, 25, 25, 0.95);
-                border: 1px solid rgba(0, 255, 204, 0.25);
-                border-radius: 14px;
-                padding: 16px 12px;
-                text-align: center;
-                transition: transform 0.2s ease, border-color 0.2s ease;
-            }}
-
-            .pp-nf-card:hover {{
-                transform: translateY(-4px);
-                border-color: #00ffcc;
-            }}
-
-            .pp-nf-icon {{
-                width: 58px;
-                height: 58px;
-                border-radius: 14px;
-                margin: 0 auto 10px auto;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                background: rgba(0, 255, 204, 0.14);
-                border: 1px solid rgba(0, 255, 204, 0.45);
-                color: #00ffcc;
-                font-size: 1.45rem;
-            }}
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
+    css = """<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+<style>
+[data-testid="stSidebar"] { display: none; }
+.stApp {
+    background: radial-gradient(circle at 50% 10%, #142f2a 0%, #090c0c 58%, #050606 100%);
+    color: #f4f7f6;
+}
+.block-container {
+    padding-top: 1.4rem;
+    padding-bottom: 2.5rem;
+    max-width: 1120px;
+}
+.stButton > button,
+.stFormSubmitButton > button {
+    background-color: #0f2e29 !important;
+    color: #e6fff9 !important;
+    border: 1px solid #00ffcc !important;
+    border-radius: 10px !important;
+    font-weight: 700 !important;
+    opacity: 1 !important;
+}
+.stButton > button *,
+.stFormSubmitButton > button * {
+    color: #e6fff9 !important;
+}
+.stButton > button:hover,
+.stFormSubmitButton > button:hover {
+    background-color: #14473f !important;
+    color: #ffffff !important;
+    border-color: #00ffcc !important;
+}
+.pp-hero-box {
+    background: linear-gradient(135deg, rgba(15, 24, 23, 0.92), rgba(12, 48, 42, 0.75));
+    border: 1px solid rgba(0, 255, 204, 0.3);
+    border-radius: 20px;
+    padding: 20px 26px;
+    backdrop-filter: blur(12px);
+    margin-bottom: 20px;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+}
+.pp-brand-heading {
+    font-size: 2.1rem;
+    font-weight: 900;
+    letter-spacing: 1.5px;
+    color: #ffffff;
+    margin: 0;
+    line-height: 1.1;
+}
+.pp-brand-sub {
+    color: #00ffcc;
+    font-size: 0.92rem;
+    font-weight: 700;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    margin-top: 6px;
+}
+.pp-card-panel {
+    background: rgba(15, 18, 18, 0.88);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 16px;
+    padding: 20px 22px;
+    backdrop-filter: blur(12px);
+    margin-bottom: 16px;
+}
+.pp-nf-card {
+    background: rgba(20, 25, 25, 0.95);
+    border: 1px solid rgba(0, 255, 204, 0.25);
+    border-radius: 14px;
+    padding: 16px 12px;
+    text-align: center;
+    transition: transform 0.2s ease, border-color 0.2s ease;
+    margin-bottom: 8px;
+}
+.pp-nf-card:hover {
+    transform: translateY(-4px);
+    border-color: #00ffcc;
+}
+.pp-nf-icon {
+    width: 58px;
+    height: 58px;
+    border-radius: 14px;
+    margin: 0 auto 10px auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 255, 204, 0.14);
+    border: 1px solid rgba(0, 255, 204, 0.45);
+    color: #00ffcc;
+    font-size: 1.45rem;
+}
+</style>"""
+    st.markdown(css, unsafe_allow_html=True)
 
 
 def aplicar_estilos_app_activa(tema, fondo_archivo):
@@ -279,6 +255,9 @@ def aplicar_estilos_app_activa(tema, fondo_archivo):
     texto_suave = "#475569" if es_claro else "#9fb0ac"
     borde_suave = "rgba(15, 23, 42, 0.14)" if es_claro else "rgba(0, 255, 204, 0.22)"
     acento = "#00b894" if es_claro else "#00ffcc"
+    btn_bg = "#0f766e" if es_claro else "#0f2e29"
+    btn_bg_hover = "#0d9488" if es_claro else "#14473f"
+    btn_txt = "#ffffff" if es_claro else "#e6fff9"
 
     b64_fondo = img_a_base64(fondo_archivo)
     fondo_css = (
@@ -287,132 +266,127 @@ def aplicar_estilos_app_activa(tema, fondo_archivo):
         else "background: none;"
     )
 
-    st.markdown(
-        f"""
-        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
-        <style>
-            [data-testid="stSidebar"] {{ display: none; }}
-
-            .stApp {{
-                background-color: {bg_base};
-                color: {texto_principal};
-            }}
-
-            .pp-bg-layer {{
-                position: fixed;
-                inset: 0;
-                {fondo_css}
-                opacity: 0.25;
-                pointer-events: none;
-                z-index: 0;
-            }}
-
-            .block-container {{
-                position: relative;
-                z-index: 1;
-                padding-top: 1.1rem;
-                padding-bottom: 2.5rem;
-            }}
-
-            {css_botones_seguro(es_claro=es_claro)}
-
-            .pp-user-pill {{
-                display: inline-flex;
-                align-items: center;
-                gap: 10px;
-                padding: 8px 14px;
-                border-radius: 999px;
-                background: {bg_card};
-                border: 1px solid {acento};
-                color: {texto_principal};
-                font-weight: 700;
-                font-size: 0.88rem;
-            }}
-
-            .pp-user-pill i {{
-                color: {acento};
-            }}
-
-            .pp-alerta-card {{
-                background: {bg_card};
-                border: 1px solid {borde_suave};
-                border-radius: 14px;
-                padding: 12px 14px;
-                margin-bottom: 10px;
-                backdrop-filter: blur(8px);
-            }}
-
-            .pp-alerta-header {{
-                display: flex;
-                align-items: center;
-                gap: 9px;
-                font-weight: 800;
-                font-size: 0.92rem;
-                color: {texto_principal};
-            }}
-
-            .pp-foco {{
-                width: 12px;
-                height: 12px;
-                border-radius: 50%;
-                display: inline-block;
-                flex-shrink: 0;
-            }}
-
-            .pp-foco-verde {{
-                background: #22c55e;
-                box-shadow: 0 0 10px #22c55e, 0 0 18px rgba(34, 197, 94, 0.7);
-            }}
-
-            .pp-foco-amarillo {{
-                background: #eab308;
-                box-shadow: 0 0 10px #eab308, 0 0 18px rgba(234, 179, 8, 0.7);
-            }}
-
-            .pp-foco-rojo {{
-                background: #ef4444;
-                box-shadow: 0 0 10px #ef4444, 0 0 18px rgba(239, 68, 68, 0.75);
-            }}
-
-            .pp-alerta-msg {{
-                font-size: 0.84rem;
-                color: {texto_suave};
-                margin: 5px 0 4px 21px;
-            }}
-
-            .pp-alerta-meta {{
-                font-size: 0.73rem;
-                color: {texto_suave};
-                margin-left: 21px;
-            }}
-        </style>
-        <div class="pp-bg-layer"></div>
-        """,
-        unsafe_allow_html=True,
-    )
+    css = f"""<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+<style>
+[data-testid="stSidebar"] {{ display: none; }}
+.stApp {{
+    background-color: {bg_base};
+    color: {texto_principal};
+}}
+.pp-bg-layer {{
+    position: fixed;
+    inset: 0;
+    {fondo_css}
+    opacity: 0.25;
+    pointer-events: none;
+    z-index: 0;
+}}
+.block-container {{
+    position: relative;
+    z-index: 1;
+    padding-top: 1.1rem;
+    padding-bottom: 2.5rem;
+}}
+.stButton > button,
+.stFormSubmitButton > button {{
+    background-color: {btn_bg} !important;
+    color: {btn_txt} !important;
+    border: 1px solid {acento} !important;
+    border-radius: 10px !important;
+    font-weight: 700 !important;
+    opacity: 1 !important;
+}}
+.stButton > button *,
+.stFormSubmitButton > button * {{
+    color: {btn_txt} !important;
+}}
+.stButton > button:hover,
+.stFormSubmitButton > button:hover {{
+    background-color: {btn_bg_hover} !important;
+    color: #ffffff !important;
+}}
+.pp-user-pill {{
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 14px;
+    border-radius: 999px;
+    background: {bg_card};
+    border: 1px solid {acento};
+    color: {texto_principal};
+    font-weight: 700;
+    font-size: 0.88rem;
+}}
+.pp-user-pill i {{
+    color: {acento};
+}}
+.pp-alerta-card {{
+    background: {bg_card};
+    border: 1px solid {borde_suave};
+    border-radius: 14px;
+    padding: 12px 14px;
+    margin-bottom: 10px;
+    backdrop-filter: blur(8px);
+}}
+.pp-alerta-header {{
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-weight: 800;
+    font-size: 0.92rem;
+    color: {texto_principal};
+}}
+.pp-foco {{
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    display: inline-block;
+    flex-shrink: 0;
+}}
+.pp-foco-verde {{
+    background: #22c55e;
+    box-shadow: 0 0 10px #22c55e, 0 0 18px rgba(34, 197, 94, 0.7);
+}}
+.pp-foco-amarillo {{
+    background: #eab308;
+    box-shadow: 0 0 10px #eab308, 0 0 18px rgba(234, 179, 8, 0.7);
+}}
+.pp-foco-rojo {{
+    background: #ef4444;
+    box-shadow: 0 0 10px #ef4444, 0 0 18px rgba(239, 68, 68, 0.75);
+}}
+.pp-alerta-msg {{
+    font-size: 0.84rem;
+    color: {texto_suave};
+    margin: 5px 0 4px 21px;
+}}
+.pp-alerta-meta {{
+    font-size: 0.73rem;
+    color: {texto_suave};
+    margin-left: 21px;
+}}
+</style>
+<div class="pp-bg-layer"></div>"""
+    st.markdown(css, unsafe_allow_html=True)
 
 
 def render_encabezado_grande():
     logo_b64 = img_a_base64("LOGO Y TARJETAS POINT GRID (1).png")
-    st.markdown('<div class="pp-hero-box">', unsafe_allow_html=True)
-    c_logo, c_txt = st.columns([1.2, 4.8])
-    with c_logo:
-        if logo_b64:
-            st.markdown(
-                f'<img src="data:image/png;base64,{logo_b64}" '
-                f'style="width:128px; height:128px; object-fit:contain; mix-blend-mode:screen;" '
-                f'alt="Logo PERFECT POINT">',
-                unsafe_allow_html=True,
-            )
-    with c_txt:
-        st.markdown(
-            """
-            <p class="pp-brand-heading">PERFECT POINT</p>
-            <p class="pp-brand-sub">Point Grid Media Agency • Gestión de Marketing Multi-Marca</p>
-            """,
-            unsafe_allow_html=True,
-        )
-    st.markdown("</div>", unsafe_allow_html=True)
+    logo_img = (
+        f'<img src="data:image/png;base64,{logo_b64}" '
+        f'style="width:128px; height:128px; object-fit:contain; mix-blend-mode:screen;" '
+        f'alt="Logo PERFECT POINT">'
+        if logo_b64
+        else ""
+    )
+    html = f"""<div class="pp-hero-box" style="display:flex; align-items:center; gap:22px;">
+<div>{logo_img}</div>
+<div>
+<p class="pp-brand-heading">PERFECT POINT</p>
+<p class="pp-brand-sub">Point Grid Media Agency • Gestión de Marketing Multi-Marca</p>
+</div>
+</div>"""
+    st.markdown(html, unsafe_allow_html=True)
 
 
 def render_paso1_crear_admin_comprador():
@@ -438,7 +412,6 @@ def render_paso1_crear_admin_comprador():
                 pass_limpia = password.strip()
                 nombre_limpio = nombre.strip()
 
-                # Reconocimiento silencioso de superadministrador: entra directo con todas las funciones
                 if correo_limpio == SUPER_ADMIN_CORREO.lower() and pass_limpia == SUPER_ADMIN_PASS:
                     st.session_state.es_super_admin_plataforma = True
                     st.session_state.usuario_activo = {
@@ -503,17 +476,13 @@ def render_paso2_perfiles_y_creacion_abajo():
         for i, usr in enumerate(usuarios):
             with cols[i % 3]:
                 fa_icon = ICONOS_MARKETING.get(usr.get("icono", ""), "fa-user")
-                st.markdown(
-                    f"""
-                    <div class="pp-nf-card">
-                        <div class="pp-nf-icon"><i class="fa-solid {fa_icon}"></i></div>
-                        <div style="font-weight:800; font-size:1rem;">{usr["nombre"]}</div>
-                        <div style="font-size:0.78rem; color:#9fb8b2; word-break:break-word;">{usr["correo"]}</div>
-                        <div style="font-size:0.74rem; color:#00ffcc; margin-top:4px;">{usr["rol"]}</div>
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
-                )
+                tile_html = f"""<div class="pp-nf-card">
+<div class="pp-nf-icon"><i class="fa-solid {fa_icon}"></i></div>
+<div style="font-weight:800; font-size:1rem;">{usr["nombre"]}</div>
+<div style="font-size:0.78rem; color:#9fb8b2; word-break:break-word;">{usr["correo"]}</div>
+<div style="font-size:0.74rem; color:#00ffcc; margin-top:4px;">{usr["rol"]}</div>
+</div>"""
+                st.markdown(tile_html, unsafe_allow_html=True)
                 if st.button(f"Entrar • {usr['nombre']}", key=f"btn_entrar_{usr['id']}", use_container_width=True):
                     st.session_state.usuario_activo = usr
                     st.rerun()
@@ -575,16 +544,12 @@ def render_topbar_usuario_y_fondos():
     with c_izq:
         u = st.session_state.usuario_activo
         fa_icon = ICONOS_MARKETING.get(u.get("icono", ""), "fa-user-check")
-        st.markdown(
-            f"""
-            <div class="pp-user-pill">
-                <i class="fa-solid {fa_icon}"></i>
-                <span>{u["nombre"]}</span>
-                <span style="opacity:0.75; font-size:0.78rem;">• {u["rol"]}</span>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
+        pill_html = f"""<div class="pp-user-pill">
+<i class="fa-solid {fa_icon}"></i>
+<span>{u["nombre"]}</span>
+<span style="opacity:0.75; font-size:0.78rem;">• {u["rol"]}</span>
+</div>"""
+        st.markdown(pill_html, unsafe_allow_html=True)
 
     with c_der:
         s1, s2, s3 = st.columns([1.1, 1.5, 1])
@@ -653,26 +618,21 @@ def render_micro_alertas_en_pantalla():
 
     for idx, a in enumerate(activas):
         nv = a.get("nivel", "verde")
-        st.markdown(
-            f"""
-            <div class="pp-alerta-card">
-                <div class="pp-alerta-header">
-                    <span class="pp-foco pp-foco-{nv}"></span>
-                    <span>{a["categoria"]}: {a["titulo"]}</span>
-                </div>
-                <div class="pp-alerta-msg">{a["mensaje"]}</div>
-                <div class="pp-alerta-meta">{a["fecha"]}</div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
+        alerta_html = f"""<div class="pp-alerta-card">
+<div class="pp-alerta-header">
+<span class="pp-foco pp-foco-{nv}"></span>
+<span>{a["categoria"]}: {a["titulo"]}</span>
+</div>
+<div class="pp-alerta-msg">{a["mensaje"]}</div>
+<div class="pp-alerta-meta">{a["fecha"]}</div>
+</div>"""
+        st.markdown(alerta_html, unsafe_allow_html=True)
         if st.button("Atendida", key=f"btn_alerta_{a['id']}_{idx}"):
             a["activa"] = False
             st.rerun()
 
 
 def render_admin_cuentas_super_admin():
-    """Panel exclusivo para ti (Superadministrador) al final de las funciones de la app."""
     st.markdown("### 🔐 Administración de Cuentas y Cupos")
     cuentas = cargar_json(REGISTRO_COMPRADORES_FILE, [])
 
