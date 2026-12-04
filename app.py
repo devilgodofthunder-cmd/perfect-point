@@ -13,6 +13,7 @@ st.set_page_config(
 
 REGISTRO_COMPRADORES_FILE = "cuentas_clientes_pp.json"
 ALERTAS_POR_CUENTA_FILE = "alertas_por_cuenta.json"
+DATOS_MARKETING_FILE = "datos_marketing.json"
 MAX_USUARIOS_PLAN_BASICO = 3
 
 SUPER_ADMIN_USUARIO = "Luis Gonzalez"
@@ -83,27 +84,61 @@ def guardar_json(ruta, data):
 
 
 def asegurar_db_en_session():
-    if "db" not in st.session_state or st.session_state.db is None:
-        datos_guardados = cargar_json("datos_marketing.json", {})
-        try:
-            import storage  # noqa: F401
-            for fn in ("cargar_db", "get_db", "init_db", "crear_db"):
-                if hasattr(storage, fn) and callable(getattr(storage, fn)):
-                    st.session_state.db = getattr(storage, fn)()
-                    return
-        except Exception:
-            pass
+    """Garantiza que st.session_state.db tenga marca_activa, marcas y estructuras base."""
+    datos_guardados = cargar_json(DATOS_MARKETING_FILE, {})
+    if not isinstance(datos_guardados, dict):
+        datos_guardados = {}
 
-        class _DBFallback(dict):
-            def __getattr__(self, name):
-                return self.get(name)
+    class _DBStore(dict):
+        def __getattr__(self, name):
+            return self.get(name)
 
-            def __setattr__(self, name, value):
-                self[name] = value
+        def __setattr__(self, name, value):
+            self[name] = value
 
-        st.session_state.db = _DBFallback(
-            datos_guardados if isinstance(datos_guardados, dict) else {"datos": datos_guardados}
-        )
+    if "db" not in st.session_state or not isinstance(st.session_state.db, dict):
+        st.session_state.db = _DBStore(datos_guardados)
+    elif not isinstance(st.session_state.db, _DBStore):
+        st.session_state.db = _DBStore(st.session_state.db)
+
+    db = st.session_state.db
+
+    if "marcas" not in db or not isinstance(db["marcas"], dict) or not db["marcas"]:
+        db["marcas"] = {
+            "Point Grid Media Agency": {
+                "presupuestos": [],
+                "gastos": [],
+                "contenidos": [],
+                "parrilla": [],
+                "eventos": [],
+                "resultados": [],
+                "archivos": [],
+            },
+            "Zona Auto Estrena": {
+                "presupuestos": [],
+                "gastos": [],
+                "contenidos": [],
+                "parrilla": [],
+                "eventos": [],
+                "resultados": [],
+                "archivos": [],
+            },
+        }
+
+    marcas_lista = list(db["marcas"].keys())
+    if "marca_activa" not in db or db["marca_activa"] not in db["marcas"]:
+        db["marca_activa"] = marcas_lista[0]
+
+    st.session_state.marca_activa = db["marca_activa"]
+
+    for clave_lista in ("presupuestos", "gastos", "contenidos", "parrilla", "eventos", "resultados", "archivos"):
+        if clave_lista not in db or not isinstance(db[clave_lista], list):
+            db[clave_lista] = []
+
+    if "gemini_api_key" not in db:
+        db["gemini_api_key"] = ""
+
+    guardar_json(DATOS_MARKETING_FILE, dict(db))
 
 
 def obtener_alertas_cuenta(id_cuenta):
@@ -176,7 +211,6 @@ def inicializar_estado_limpio_por_sesion():
     if "tema_app" not in st.session_state:
         st.session_state.tema_app = "oscuro"
 
-    # Inicia siempre en negro sólido (#000000) sin imagen de fondo hasta personalizar
     if "fondo_clave" not in st.session_state:
         st.session_state.fondo_clave = "Negro sólido"
 
@@ -207,7 +241,7 @@ def aplicar_estilos_pre_app():
     color: #f8fafc;
 }
 .block-container {
-    padding-top: 2rem;
+    padding-top: 2.6rem;
     padding-bottom: 3rem;
     max-width: 1140px;
 }
@@ -286,22 +320,24 @@ def aplicar_estilos_pre_app():
 
 def aplicar_estilos_app_activa(tema, fondo_clave):
     es_claro = tema == "claro"
-    if fondo_clave == "Negro sólido":
-        bg_base = "#f8fafc" if es_claro else "#000000"
-        fondo_css = "background: none;"
-    else:
-        bg_base = "#f4f7f6" if es_claro else "#000000"
-        b64_fondo = img_a_base64(fondo_clave)
-        fondo_css = (
-            f"background-image: url('data:image/jpeg;base64,{b64_fondo}'); background-size: 320px; background-repeat: repeat;"
-            if b64_fondo
-            else "background: none;"
-        )
+    bg_base = "#f8fafc" if es_claro else "#000000"
 
-    bg_card = "rgba(255, 255, 255, 0.94)" if es_claro else "rgba(12, 16, 16, 0.94)"
+    if fondo_clave == "Negro sólido":
+        fondo_css = "background-image: none; background-color: transparent;"
+    else:
+        b64_fondo = img_a_base64(fondo_clave)
+        if b64_fondo:
+            fondo_css = (
+                f"background-image: url('data:image/jpeg;base64,{b64_fondo}'); "
+                f"background-size: 320px; background-repeat: repeat; background-color: transparent;"
+            )
+        else:
+            fondo_css = "background-image: none; background-color: transparent;"
+
+    bg_card = "rgba(255, 255, 255, 0.94)" if es_claro else "rgba(13, 17, 17, 0.93)"
     texto_principal = "#090d0c" if es_claro else "#ffffff"
     texto_suave = "#334155" if es_claro else "#cbd5e1"
-    borde_suave = "rgba(15, 23, 42, 0.18)" if es_claro else "rgba(0, 255, 204, 0.28)"
+    borde_suave = "rgba(15, 23, 42, 0.18)" if es_claro else "rgba(0, 255, 204, 0.25)"
     acento = "#0f766e" if es_claro else "#00ffcc"
     btn_bg = "#0f766e" if es_claro else "#0d3b33"
     btn_bg_hover = "#0d9488" if es_claro else "#135449"
@@ -310,12 +346,15 @@ def aplicar_estilos_app_activa(tema, fondo_clave):
 <style>
 [data-testid="stSidebar"] {{ display: none; }}
 .stApp {{
-    background-color: {bg_base};
-    color: {texto_principal};
+    background-color: {bg_base} !important;
+    color: {texto_principal} !important;
 }}
-.pp-bg-layer {{
+#pp-fondo-dinamico {{
     position: fixed;
-    inset: 0;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
     {fondo_css}
     opacity: 0.25;
     pointer-events: none;
@@ -324,7 +363,7 @@ def aplicar_estilos_app_activa(tema, fondo_clave):
 .block-container {{
     position: relative;
     z-index: 1;
-    padding-top: 1.8rem;
+    padding-top: 2.6rem;
     padding-bottom: 3rem;
 }}
 .stButton > button,
@@ -359,6 +398,13 @@ def aplicar_estilos_app_activa(tema, fondo_clave):
 }}
 .pp-user-pill i {{
     color: {acento};
+}}
+.pp-side-box {{
+    background: {bg_card};
+    border: 1px solid {borde_suave};
+    border-radius: 14px;
+    padding: 15px 16px;
+    margin-bottom: 14px;
 }}
 .pp-alerta-card {{
     background: {bg_card};
@@ -405,7 +451,7 @@ def aplicar_estilos_app_activa(tema, fondo_clave):
     margin-left: 21px;
 }}
 </style>
-<div class="pp-bg-layer"></div>"""
+<div id="pp-fondo-dinamico"></div>"""
     st.markdown(css, unsafe_allow_html=True)
 
 
@@ -485,7 +531,6 @@ def render_paso1_crear_admin_comprador():
 
 
 def render_login_perfil_seleccionado():
-    """Valida correo y contraseña del perfil elegido para entrar solo a sus funciones permitidas."""
     render_encabezado_grande()
     perfil = st.session_state.perfil_pendiente_login
 
@@ -618,27 +663,101 @@ def render_topbar_usuario_y_fondos():
     with c_der:
         s1, s2, s3 = st.columns([1.1, 1.6, 1])
         with s1:
-            st.session_state.tema_app = st.selectbox(
+            nuevo_tema = st.selectbox(
                 "Modo",
                 ["oscuro", "claro"],
                 index=0 if st.session_state.tema_app == "oscuro" else 1,
+                key="sel_tema_app",
                 label_visibility="collapsed",
             )
+            if nuevo_tema != st.session_state.tema_app:
+                st.session_state.tema_app = nuevo_tema
+                st.rerun()
         with s2:
             fondos = ["Negro sólido", "pp negro.jpg", "pp blanco.jpg", "pp verde.jpg"]
             idx_f = fondos.index(st.session_state.fondo_clave) if st.session_state.fondo_clave in fondos else 0
-            st.session_state.fondo_clave = st.selectbox(
+            nuevo_fondo = st.selectbox(
                 "Fondo personalizado",
                 fondos,
                 index=idx_f,
+                key="sel_fondo_app",
                 label_visibility="collapsed",
             )
+            if nuevo_fondo != st.session_state.fondo_clave:
+                st.session_state.fondo_clave = nuevo_fondo
+                st.rerun()
         with s3:
             if st.button("Salir / Perfiles", use_container_width=True):
                 st.session_state.usuario_activo = None
                 st.session_state.perfil_pendiente_login = None
                 st.session_state.es_super_admin_plataforma = False
                 st.rerun()
+
+
+def render_panel_izquierdo_config_y_marcas():
+    """Columna izquierda estilo Imagen 2: Token IA (Gemini) y Gestión de Marcas enlazada a db."""
+    asegurar_db_en_session()
+    db = st.session_state.db
+
+    st.markdown('<div class="pp-side-box">', unsafe_allow_html=True)
+    st.markdown("### ⚙️ Configuración")
+    st.markdown("**🔑 Token IA (Gemini)**")
+
+    api_actual = db.get("gemini_api_key", "")
+    api_input = st.text_input(
+        "Ingresa tu API Key:",
+        value=api_actual,
+        type="password",
+        key="input_gemini_key",
+    )
+    if st.button("💾 Guardar Token", key="btn_guardar_token", use_container_width=True):
+        db["gemini_api_key"] = api_input.strip()
+        guardar_json(DATOS_MARKETING_FILE, dict(db))
+        st.rerun()
+
+    if db.get("gemini_api_key"):
+        st.success("IA conectada globalmente")
+    else:
+        st.caption("Sin token guardado aún")
+    st.markdown("</div>", unsafe_allow_html=True)
+
+    st.markdown('<div class="pp-side-box">', unsafe_allow_html=True)
+    st.markdown("### 🏷️ Gestión de Marcas")
+    marcas_keys = list(db["marcas"].keys())
+    marca_actual = db.get("marca_activa", marcas_keys[0])
+    idx_m = marcas_keys.index(marca_actual) if marca_actual in marcas_keys else 0
+
+    marca_elegida = st.selectbox(
+        "Marca activa:",
+        marcas_keys,
+        index=idx_m,
+        key="sel_marca_activa_panel",
+    )
+    if marca_elegida != db.get("marca_activa"):
+        db["marca_activa"] = marca_elegida
+        st.session_state.marca_activa = marca_elegida
+        guardar_json(DATOS_MARKETING_FILE, dict(db))
+        st.rerun()
+
+    with st.expander("➕ Añadir / Enlazar Marca", expanded=False):
+        nueva_marca = st.text_input("Nombre de la marca", key="input_nueva_marca")
+        if st.button("Guardar marca", key="btn_guardar_marca", use_container_width=True):
+            limpia = nueva_marca.strip()
+            if limpia and limpia not in db["marcas"]:
+                db["marcas"][limpia] = {
+                    "presupuestos": [],
+                    "gastos": [],
+                    "contenidos": [],
+                    "parrilla": [],
+                    "eventos": [],
+                    "resultados": [],
+                    "archivos": [],
+                }
+                db["marca_activa"] = limpia
+                st.session_state.marca_activa = limpia
+                guardar_json(DATOS_MARKETING_FILE, dict(db))
+                st.rerun()
+    st.markdown("</div>", unsafe_allow_html=True)
 
 
 def render_micro_alertas_en_pantalla():
@@ -795,31 +914,39 @@ def main():
     aplicar_estilos_app_activa(st.session_state.tema_app, st.session_state.fondo_clave)
     render_topbar_usuario_y_fondos()
 
-    st.markdown("## 🚀 PERFECT POINT")
+    col_left, col_center, col_right = st.columns([1.15, 3.1, 1.25])
 
-    rol_actual = st.session_state.usuario_activo.get("rol", "Editor / Operación")
-    secciones = MODULOS_POR_ROL.get(rol_actual, MODULOS_POR_ROL["Editor / Operación"])
-    if st.session_state.seccion_activa not in secciones:
-        st.session_state.seccion_activa = secciones[0]
+    with col_left:
+        render_panel_izquierdo_config_y_marcas()
 
-    seleccion = st.radio(
-        "Funciones de la plataforma",
-        secciones,
-        index=secciones.index(st.session_state.seccion_activa),
-        horizontal=True,
-        label_visibility="collapsed",
-    )
-    st.session_state.seccion_activa = seleccion
+    with col_center:
+        st.markdown("## 🚀 PERFECT POINT")
+        marca_actual = st.session_state.db.get("marca_activa", "")
+        if marca_actual:
+            st.caption(f"Trabajando actualmente en: **{marca_actual}**")
 
-    st.divider()
+        rol_actual = st.session_state.usuario_activo.get("rol", "Editor / Operación")
+        secciones = MODULOS_POR_ROL.get(rol_actual, MODULOS_POR_ROL["Editor / Operación"])
+        if st.session_state.seccion_activa not in secciones:
+            st.session_state.seccion_activa = secciones[0]
 
-    c_mod, c_al = st.columns([3.2, 1.3])
-    with c_mod:
+        seleccion = st.radio(
+            "Funciones de la plataforma",
+            secciones,
+            index=secciones.index(st.session_state.seccion_activa),
+            horizontal=True,
+            label_visibility="collapsed",
+        )
+        st.session_state.seccion_activa = seleccion
+
+        st.divider()
+
         if seleccion == "🔐 Administrar Cuentas" and st.session_state.es_super_admin_plataforma:
             render_admin_cuentas_super_admin()
         else:
             ejecutar_modulo_existente(seleccion)
-    with c_al:
+
+    with col_right:
         render_micro_alertas_en_pantalla()
 
 
