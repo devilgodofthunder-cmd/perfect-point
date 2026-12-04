@@ -29,24 +29,20 @@ ICONOS_MARKETING = {
     "Redes / Comunidad": "fa-hashtag",
 }
 
+CARPETAS_CONFIG = [
+    ("💰 Presupuesto", "#00f5d4"),
+    ("🤖 Creación de Contenido", "#38bdf8"),
+    ("📅 Programación de Publicaciones", "#a855f7"),
+    ("🎪 Eventos", "#f59e0b"),
+    ("📊 Resultados", "#22c55e"),
+    ("📁 Almacén Creativo", "#ec4899"),
+]
+
+CARPETA_ADMIN = ("🔐 Administrar Cuentas", "#ef4444")
+
 MODULOS_POR_ROL = {
-    "Superadministrador": [
-        "💰 Presupuesto",
-        "🤖 Creación de Contenido",
-        "📅 Programación de Publicaciones",
-        "🎪 Eventos",
-        "📊 Resultados",
-        "📁 Almacén Creativo",
-        "🔐 Administrar Cuentas",
-    ],
-    "Administrador": [
-        "💰 Presupuesto",
-        "🤖 Creación de Contenido",
-        "📅 Programación de Publicaciones",
-        "🎪 Eventos",
-        "📊 Resultados",
-        "📁 Almacén Creativo",
-    ],
+    "Superadministrador": [c[0] for c in CARPETAS_CONFIG] + [CARPETA_ADMIN[0]],
+    "Administrador": [c[0] for c in CARPETAS_CONFIG],
     "Editor / Operación": [
         "🤖 Creación de Contenido",
         "📅 Programación de Publicaciones",
@@ -59,6 +55,18 @@ MODULOS_POR_ROL = {
         "📁 Almacén Creativo",
     ],
 }
+
+
+def estructura_marca_vacia():
+    return {
+        "presupuestos": [],
+        "gastos": [],
+        "contenidos": [],
+        "parrilla": [],
+        "eventos": [],
+        "resultados": [],
+        "archivos": [],
+    }
 
 
 def img_a_base64(ruta):
@@ -84,7 +92,7 @@ def guardar_json(ruta, data):
 
 
 def asegurar_db_en_session():
-    """Garantiza que st.session_state.db tenga marca_activa, marcas y estructuras base."""
+    """Garantiza estructura limpia en st.session_state.db sin datos precargados en presupuesto."""
     datos_guardados = cargar_json(DATOS_MARKETING_FILE, {})
     if not isinstance(datos_guardados, dict):
         datos_guardados = {}
@@ -105,35 +113,27 @@ def asegurar_db_en_session():
 
     if "marcas" not in db or not isinstance(db["marcas"], dict) or not db["marcas"]:
         db["marcas"] = {
-            "Point Grid Media Agency": {
-                "presupuestos": [],
-                "gastos": [],
-                "contenidos": [],
-                "parrilla": [],
-                "eventos": [],
-                "resultados": [],
-                "archivos": [],
-            },
-            "Zona Auto Estrena": {
-                "presupuestos": [],
-                "gastos": [],
-                "contenidos": [],
-                "parrilla": [],
-                "eventos": [],
-                "resultados": [],
-                "archivos": [],
-            },
+            "Point Grid Media Agency": estructura_marca_vacia(),
         }
+    else:
+        for nombre_m, data_m in db["marcas"].items():
+            if not isinstance(data_m, dict):
+                db["marcas"][nombre_m] = estructura_marca_vacia()
+            else:
+                for k in estructura_marca_vacia():
+                    if k not in data_m or not isinstance(data_m[k], list):
+                        data_m[k] = []
 
     marcas_lista = list(db["marcas"].keys())
     if "marca_activa" not in db or db["marca_activa"] not in db["marcas"]:
         db["marca_activa"] = marcas_lista[0]
 
-    st.session_state.marca_activa = db["marca_activa"]
+    marca_sel = db["marca_activa"]
+    st.session_state.marca_activa = marca_sel
 
-    for clave_lista in ("presupuestos", "gastos", "contenidos", "parrilla", "eventos", "resultados", "archivos"):
-        if clave_lista not in db or not isinstance(db[clave_lista], list):
-            db[clave_lista] = []
+    # Sincroniza las listas de la marca activa en la raíz de db para compatibilidad con los módulos
+    for k in estructura_marca_vacia():
+        db[k] = db["marcas"][marca_sel][k]
 
     if "gemini_api_key" not in db:
         db["gemini_api_key"] = ""
@@ -143,43 +143,11 @@ def asegurar_db_en_session():
 
 def obtener_alertas_cuenta(id_cuenta):
     todas = cargar_json(ALERTAS_POR_CUENTA_FILE, {})
-    if id_cuenta not in todas:
-        todas[id_cuenta] = [
-            {
-                "id": f"a-{id_cuenta}-1",
-                "nivel": "rojo",
-                "categoria": "Urgencia",
-                "titulo": "Revisión de pauta activa",
-                "mensaje": "Verifica rendimiento de campañas y presupuesto diario.",
-                "creado_por": "Sistema",
-                "fecha_creacion": datetime.now().strftime("%Y-%m-%d %H:%M"),
-                "programada_para": datetime.now().strftime("%Y-%m-%d %H:%M"),
-                "activa": True,
-            },
-            {
-                "id": f"a-{id_cuenta}-2",
-                "nivel": "amarillo",
-                "categoria": "Aviso",
-                "titulo": "Aprobación de parrilla semanal",
-                "mensaje": "Revisa piezas creativas y copys pendientes.",
-                "creado_por": "Sistema",
-                "fecha_creacion": datetime.now().strftime("%Y-%m-%d %H:%M"),
-                "programada_para": datetime.now().strftime("%Y-%m-%d %H:%M"),
-                "activa": True,
-            },
-            {
-                "id": f"a-{id_cuenta}-3",
-                "nivel": "verde",
-                "categoria": "Recordatorio",
-                "titulo": "Respaldo de reportes y briefs",
-                "mensaje": "Mantén al día tus archivos en el almacén creativo.",
-                "creado_por": "Sistema",
-                "fecha_creacion": datetime.now().strftime("%Y-%m-%d %H:%M"),
-                "programada_para": datetime.now().strftime("%Y-%m-%d %H:%M"),
-                "activa": True,
-            },
-        ]
+    if id_cuenta not in todas or not isinstance(todas[id_cuenta], dict):
+        todas[id_cuenta] = {"activas": [], "archivadas": []}
         guardar_json(ALERTAS_POR_CUENTA_FILE, todas)
+    todas[id_cuenta].setdefault("activas", [])
+    todas[id_cuenta].setdefault("archivadas", [])
     return todas
 
 
@@ -241,7 +209,7 @@ def aplicar_estilos_pre_app():
     color: #f8fafc;
 }
 .block-container {
-    padding-top: 2.6rem;
+    padding-top: 4.2rem;
     padding-bottom: 3rem;
     max-width: 1140px;
 }
@@ -363,7 +331,7 @@ def aplicar_estilos_app_activa(tema, fondo_clave):
 .block-container {{
     position: relative;
     z-index: 1;
-    padding-top: 2.6rem;
+    padding-top: 4.2rem;
     padding-bottom: 3rem;
 }}
 .stButton > button,
@@ -411,7 +379,7 @@ def aplicar_estilos_app_activa(tema, fondo_clave):
     border: 1px solid {borde_suave};
     border-radius: 14px;
     padding: 13px 15px;
-    margin-bottom: 12px;
+    margin-bottom: 10px;
 }}
 .pp-alerta-header {{
     display: flex;
@@ -459,7 +427,7 @@ def render_encabezado_grande():
     logo_b64 = img_a_base64("LOGO Y TARJETAS POINT GRID (1).png")
     logo_img = (
         f'<img src="data:image/png;base64,{logo_b64}" '
-        f'style="width:124px; height:124px; object-fit:contain; mix-blend-mode:screen;" '
+        f'style="width:120px; height:120px; object-fit:contain; mix-blend-mode:screen;" '
         f'alt="Logo PERFECT POINT">'
         if logo_b64
         else ""
@@ -472,6 +440,53 @@ def render_encabezado_grande():
 </div>
 </div>"""
     st.markdown(html, unsafe_allow_html=True)
+
+
+def render_titulo_centro_con_logo():
+    logo_b64 = img_a_base64("LOGO Y TARJETAS POINT GRID (1).png")
+    logo_img = (
+        f'<img src="data:image/png;base64,{logo_b64}" '
+        f'style="width:46px; height:46px; object-fit:contain; mix-blend-mode:screen; vertical-align:middle;" '
+        f'alt="Logo PERFECT POINT">'
+        if logo_b64
+        else ""
+    )
+    html = f"""<div style="display:flex; align-items:center; gap:12px; margin-bottom:6px;">
+{logo_img}
+<h2 style="margin:0; font-weight:900; letter-spacing:1px;">PERFECT POINT</h2>
+</div>"""
+    st.markdown(html, unsafe_allow_html=True)
+
+
+def render_carpetas_colores(secciones_permitidas):
+    """Muestra las secciones como carpetas de colores y actualiza st.session_state.seccion_activa."""
+    todas_carpetas = CARPETAS_CONFIG + [CARPETA_ADMIN]
+    color_map = {nombre: color for nombre, color in todas_carpetas}
+
+    cols = st.columns(len(secciones_permitidas))
+    for idx, nombre_sec in enumerate(secciones_permitidas):
+        color_hex = color_map.get(nombre_sec, "#00f5d4")
+        activa = st.session_state.seccion_activa == nombre_sec
+        borde_estilo = f"2px solid {color_hex}" if activa else f"1px solid {color_hex}88"
+        fondo_estilo = f"{color_hex}28" if activa else f"{color_hex}12"
+        sombra_estilo = f"0 0 12px {color_hex}55" if activa else "none"
+
+        st.markdown(
+            f"""<div style="
+background:{fondo_estilo};
+border:{borde_estilo};
+border-top:5px solid {color_hex};
+border-radius:8px 12px 10px 10px;
+padding:6px 8px 2px 8px;
+margin-bottom:4px;
+text-align:center;
+box-shadow:{sombra_estilo};
+"><span style="font-size:0.72rem; font-weight:800; color:{color_hex}; letter-spacing:0.5px;">CARPETA</span></div>""",
+            unsafe_allow_html=True,
+        )
+        if st.button(nombre_sec, key=f"carpeta_btn_{idx}_{nombre_sec}", use_container_width=True):
+            st.session_state.seccion_activa = nombre_sec
+            st.rerun()
 
 
 def render_paso1_crear_admin_comprador():
@@ -695,144 +710,165 @@ def render_topbar_usuario_y_fondos():
 
 
 def render_panel_izquierdo_config_y_marcas():
-    """Columna izquierda estilo Imagen 2: Token IA (Gemini) y Gestión de Marcas enlazada a db."""
+    """Bloque izquierdo desplegable con Token IA y Gestión/Creación de Marcas."""
     asegurar_db_en_session()
     db = st.session_state.db
 
-    st.markdown('<div class="pp-side-box">', unsafe_allow_html=True)
-    st.markdown("### ⚙️ Configuración")
-    st.markdown("**🔑 Token IA (Gemini)**")
+    with st.expander("⚙️ Configuración y Creación de Marcas", expanded=True):
+        st.markdown("**🔑 Token IA (Gemini)**")
+        api_actual = db.get("gemini_api_key", "")
+        api_input = st.text_input(
+            "Ingresa tu API Key:",
+            value=api_actual,
+            type="password",
+            key="input_gemini_key",
+        )
+        if st.button("💾 Guardar Token", key="btn_guardar_token", use_container_width=True):
+            db["gemini_api_key"] = api_input.strip()
+            guardar_json(DATOS_MARKETING_FILE, dict(db))
+            st.rerun()
 
-    api_actual = db.get("gemini_api_key", "")
-    api_input = st.text_input(
-        "Ingresa tu API Key:",
-        value=api_actual,
-        type="password",
-        key="input_gemini_key",
-    )
-    if st.button("💾 Guardar Token", key="btn_guardar_token", use_container_width=True):
-        db["gemini_api_key"] = api_input.strip()
-        guardar_json(DATOS_MARKETING_FILE, dict(db))
-        st.rerun()
+        if db.get("gemini_api_key"):
+            st.success("IA conectada globalmente")
+        else:
+            st.caption("Sin token guardado aún")
 
-    if db.get("gemini_api_key"):
-        st.success("IA conectada globalmente")
-    else:
-        st.caption("Sin token guardado aún")
-    st.markdown("</div>", unsafe_allow_html=True)
+        st.divider()
+        st.markdown("**🏷️ Gestión y Creación de Marcas**")
+        marcas_keys = list(db["marcas"].keys())
+        marca_actual = db.get("marca_activa", marcas_keys[0])
+        idx_m = marcas_keys.index(marca_actual) if marca_actual in marcas_keys else 0
 
-    st.markdown('<div class="pp-side-box">', unsafe_allow_html=True)
-    st.markdown("### 🏷️ Gestión de Marcas")
-    marcas_keys = list(db["marcas"].keys())
-    marca_actual = db.get("marca_activa", marcas_keys[0])
-    idx_m = marcas_keys.index(marca_actual) if marca_actual in marcas_keys else 0
+        marca_elegida = st.selectbox(
+            "Marca activa:",
+            marcas_keys,
+            index=idx_m,
+            key="sel_marca_activa_panel",
+        )
+        if marca_elegida != db.get("marca_activa"):
+            db["marca_activa"] = marca_elegida
+            st.session_state.marca_activa = marca_elegida
+            for k in estructura_marca_vacia():
+                db[k] = db["marcas"][marca_elegida][k]
+            guardar_json(DATOS_MARKETING_FILE, dict(db))
+            st.rerun()
 
-    marca_elegida = st.selectbox(
-        "Marca activa:",
-        marcas_keys,
-        index=idx_m,
-        key="sel_marca_activa_panel",
-    )
-    if marca_elegida != db.get("marca_activa"):
-        db["marca_activa"] = marca_elegida
-        st.session_state.marca_activa = marca_elegida
-        guardar_json(DATOS_MARKETING_FILE, dict(db))
-        st.rerun()
-
-    with st.expander("➕ Añadir / Enlazar Marca", expanded=False):
-        nueva_marca = st.text_input("Nombre de la marca", key="input_nueva_marca")
-        if st.button("Guardar marca", key="btn_guardar_marca", use_container_width=True):
+        nueva_marca = st.text_input("Crear nueva marca:", key="input_nueva_marca")
+        if st.button("➕ Crear / Enlazar Marca", key="btn_guardar_marca", use_container_width=True):
             limpia = nueva_marca.strip()
             if limpia and limpia not in db["marcas"]:
-                db["marcas"][limpia] = {
-                    "presupuestos": [],
-                    "gastos": [],
-                    "contenidos": [],
-                    "parrilla": [],
-                    "eventos": [],
-                    "resultados": [],
-                    "archivos": [],
-                }
+                db["marcas"][limpia] = estructura_marca_vacia()
                 db["marca_activa"] = limpia
                 st.session_state.marca_activa = limpia
+                for k in estructura_marca_vacia():
+                    db[k] = db["marcas"][limpia][k]
                 guardar_json(DATOS_MARKETING_FILE, dict(db))
                 st.rerun()
-    st.markdown("</div>", unsafe_allow_html=True)
 
 
 def render_micro_alertas_en_pantalla():
-    st.markdown("### 🔔 Alertas del Equipo")
+    """Bloque derecho desplegable con alertas programadas, autoría, acuse/archivo y borrado."""
     id_cuenta = st.session_state.cuenta_cliente.get("id_cuenta", "default")
     todas_alertas = obtener_alertas_cuenta(id_cuenta)
-    alertas_equipo = todas_alertas[id_cuenta]
+    datos_alerta = todas_alertas[id_cuenta]
+    activas = datos_alerta["activas"]
+    archivadas = datos_alerta["archivadas"]
     autor_actual = st.session_state.usuario_activo.get("nombre", "Usuario")
 
-    with st.expander("➕ Programar / crear alerta", expanded=False):
-        with st.form("form_alerta_programada", clear_on_submit=True):
-            sel_nivel = st.selectbox(
-                "Foquito",
-                [
-                    ("verde", "🟢 Verde • Recordatorio"),
-                    ("amarillo", "🟡 Amarillo • Aviso"),
-                    ("rojo", "🔴 Rojo • Urgencia"),
-                ],
-                format_func=lambda x: x[1],
-            )
-            tit = st.text_input("Título")
-            msg = st.text_area("Mensaje", height=70)
-            c_f, c_h = st.columns(2)
-            with c_f:
-                fecha_prog = st.date_input("Fecha programada", value=datetime.now().date())
-            with c_h:
-                hora_prog = st.time_input("Hora programada", value=datetime.now().time().replace(microsecond=0))
+    with st.expander("🔔 Alertas y Recordatorios", expanded=True):
+        with st.expander("➕ Programar / crear alerta", expanded=False):
+            with st.form("form_alerta_programada", clear_on_submit=True):
+                sel_nivel = st.selectbox(
+                    "Foquito",
+                    [
+                        ("verde", "🟢 Verde • Recordatorio"),
+                        ("amarillo", "🟡 Amarillo • Aviso"),
+                        ("rojo", "🔴 Rojo • Urgencia"),
+                    ],
+                    format_func=lambda x: x[1],
+                )
+                tit = st.text_input("Título")
+                msg = st.text_area("Mensaje", height=70)
+                c_f, c_h = st.columns(2)
+                with c_f:
+                    fecha_prog = st.date_input("Fecha programada", value=datetime.now().date())
+                with c_h:
+                    hora_prog = st.time_input("Hora programada", value=datetime.now().time().replace(microsecond=0))
 
-            if st.form_submit_button("Guardar alerta"):
-                if tit.strip() and msg.strip():
-                    nv = sel_nivel[0]
-                    cat = {"verde": "Recordatorio", "amarillo": "Aviso", "rojo": "Urgencia"}[nv]
-                    prog_dt = datetime.combine(fecha_prog, hora_prog).strftime("%Y-%m-%d %H:%M")
-                    alertas_equipo.insert(
-                        0,
-                        {
-                            "id": f"al-{int(datetime.now().timestamp() * 1000)}",
-                            "nivel": nv,
-                            "categoria": cat,
-                            "titulo": tit.strip(),
-                            "mensaje": msg.strip(),
-                            "creado_por": autor_actual,
-                            "fecha_creacion": datetime.now().strftime("%Y-%m-%d %H:%M"),
-                            "programada_para": prog_dt,
-                            "activa": True,
-                        },
-                    )
-                    todas_alertas[id_cuenta] = alertas_equipo
-                    guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
-                    st.rerun()
+                if st.form_submit_button("Guardar alerta"):
+                    if tit.strip() and msg.strip():
+                        nv = sel_nivel[0]
+                        cat = {"verde": "Recordatorio", "amarillo": "Aviso", "rojo": "Urgencia"}[nv]
+                        prog_dt = datetime.combine(fecha_prog, hora_prog).strftime("%Y-%m-%d %H:%M")
+                        activas.insert(
+                            0,
+                            {
+                                "id": f"al-{int(datetime.now().timestamp() * 1000)}",
+                                "nivel": nv,
+                                "categoria": cat,
+                                "titulo": tit.strip(),
+                                "mensaje": msg.strip(),
+                                "creado_por": autor_actual,
+                                "fecha_creacion": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                                "programada_para": prog_dt,
+                            },
+                        )
+                        todas_alertas[id_cuenta]["activas"] = activas
+                        guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
+                        st.rerun()
 
-    activas = [a for a in alertas_equipo if a.get("activa", True)]
-    if not activas:
-        st.caption("Sin alertas activas en este equipo.")
-        return
+        if st.button("🗑️ Borrar todo el historial", key="btn_borrar_todo_historial", use_container_width=True):
+            todas_alertas[id_cuenta] = {"activas": [], "archivadas": []}
+            guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
+            st.rerun()
 
-    ahora_str = datetime.now().strftime("%Y-%m-%d %H:%M")
-    for idx, a in enumerate(activas):
-        nv = a.get("nivel", "verde")
-        prog_str = a.get("programada_para", a.get("fecha_creacion", ""))
-        estado_prog = "Programada" if prog_str > ahora_str else "Activa"
-        alerta_html = f"""<div class="pp-alerta-card">
+        if not activas:
+            st.caption("Sin alertas activas en este equipo.")
+        else:
+            ahora_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+            for idx, a in enumerate(list(activas)):
+                nv = a.get("nivel", "verde")
+                prog_str = a.get("programada_para", a.get("fecha_creacion", ""))
+                estado_prog = "Programada" if prog_str > ahora_str else "Activa"
+                alerta_html = f"""<div class="pp-alerta-card">
 <div class="pp-alerta-header">
 <span class="pp-foco pp-foco-{nv}"></span>
 <span>{a["categoria"]}: {a["titulo"]}</span>
 </div>
 <div class="pp-alerta-msg">{a["mensaje"]}</div>
-<div class="pp-alerta-meta">Creada por: <b>{a.get("creado_por", "Usuario")}</b> • El: {a.get("fecha_creacion", "")} • Prog: {prog_str} ({estado_prog})</div>
+<div class="pp-alerta-meta">Por: <b>{a.get("creado_por", "Usuario")}</b> • Creada: {a.get("fecha_creacion", "")} • Prog: {prog_str} ({estado_prog})</div>
 </div>"""
-        st.markdown(alerta_html, unsafe_allow_html=True)
-        if st.button("Atendida", key=f"btn_alerta_{a['id']}_{idx}"):
-            a["activa"] = False
-            todas_alertas[id_cuenta] = alertas_equipo
-            guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
-            st.rerun()
+                st.markdown(alerta_html, unsafe_allow_html=True)
+
+                b_arch, b_bor = st.columns(2)
+                with b_arch:
+                    if st.button("Acuse / Archivar", key=f"arch_alerta_{a['id']}_{idx}", use_container_width=True):
+                        item = activas.pop(idx)
+                        item["acuse_por"] = autor_actual
+                        item["acuse_fecha"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+                        archivadas.insert(0, item)
+                        todas_alertas[id_cuenta]["activas"] = activas
+                        todas_alertas[id_cuenta]["archivadas"] = archivadas
+                        guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
+                        st.rerun()
+                with b_bor:
+                    if st.button("Borrar", key=f"bor_alerta_{a['id']}_{idx}", use_container_width=True):
+                        activas.pop(idx)
+                        todas_alertas[id_cuenta]["activas"] = activas
+                        guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
+                        st.rerun()
+
+        if archivadas:
+            with st.expander(f"📥 Archivadas / Acuses ({len(archivadas)})", expanded=False):
+                for idx_ar, ar in enumerate(list(archivadas)):
+                    st.markdown(
+                        f"**{ar.get('titulo', '')}** — Acuse por *{ar.get('acuse_por', '')}* ({ar.get('acuse_fecha', '')})"
+                    )
+                    if st.button("Eliminar del archivo", key=f"del_arch_{ar['id']}_{idx_ar}"):
+                        archivadas.pop(idx_ar)
+                        todas_alertas[id_cuenta]["archivadas"] = archivadas
+                        guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
+                        st.rerun()
 
 
 def render_admin_cuentas_super_admin():
@@ -920,31 +956,25 @@ def main():
         render_panel_izquierdo_config_y_marcas()
 
     with col_center:
-        st.markdown("## 🚀 PERFECT POINT")
-        marca_actual = st.session_state.db.get("marca_activa", "")
-        if marca_actual:
-            st.caption(f"Trabajando actualmente en: **{marca_actual}**")
+        with st.expander("📂 Información Principal y Carpetas de PERFECT POINT", expanded=True):
+            render_titulo_centro_con_logo()
+            marca_actual = st.session_state.db.get("marca_activa", "")
+            if marca_actual:
+                st.caption(f"Trabajando actualmente en: **{marca_actual}**")
 
-        rol_actual = st.session_state.usuario_activo.get("rol", "Editor / Operación")
-        secciones = MODULOS_POR_ROL.get(rol_actual, MODULOS_POR_ROL["Editor / Operación"])
-        if st.session_state.seccion_activa not in secciones:
-            st.session_state.seccion_activa = secciones[0]
+            rol_actual = st.session_state.usuario_activo.get("rol", "Editor / Operación")
+            secciones = MODULOS_POR_ROL.get(rol_actual, MODULOS_POR_ROL["Editor / Operación"])
+            if st.session_state.seccion_activa not in secciones:
+                st.session_state.seccion_activa = secciones[0]
 
-        seleccion = st.radio(
-            "Funciones de la plataforma",
-            secciones,
-            index=secciones.index(st.session_state.seccion_activa),
-            horizontal=True,
-            label_visibility="collapsed",
-        )
-        st.session_state.seccion_activa = seleccion
+            render_carpetas_colores(secciones)
+            st.divider()
 
-        st.divider()
-
-        if seleccion == "🔐 Administrar Cuentas" and st.session_state.es_super_admin_plataforma:
-            render_admin_cuentas_super_admin()
-        else:
-            ejecutar_modulo_existente(seleccion)
+            seleccion = st.session_state.seccion_activa
+            if seleccion == CARPETA_ADMIN[0] and st.session_state.es_super_admin_plataforma:
+                render_admin_cuentas_super_admin()
+            else:
+                ejecutar_modulo_existente(seleccion)
 
     with col_right:
         render_micro_alertas_en_pantalla()
