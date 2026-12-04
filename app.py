@@ -29,6 +29,15 @@ ICONOS_MARKETING = {
     "Redes / Comunidad": "fa-hashtag",
 }
 
+FUNCIONES_BASE = [
+    "💰 Presupuesto",
+    "🤖 Creación de Contenido",
+    "📅 Programación de Publicaciones",
+    "🎪 Eventos",
+    "📊 Resultados",
+    "📁 Almacén Creativo",
+]
+
 FUNCIONES_COLOR = {
     "💰 Presupuesto": "#10f5d2",
     "🤖 Creación de Contenido": "#38bdf8",
@@ -36,30 +45,8 @@ FUNCIONES_COLOR = {
     "🎪 Eventos": "#f59e0b",
     "📊 Resultados": "#22c55e",
     "📁 Almacén Creativo": "#f472b6",
+    "👥 Equipo y Permisos": "#eab308",
     "🔐 Administrar Cuentas": "#fb7185",
-}
-
-MODULOS_POR_ROL = {
-    "Superadministrador": list(FUNCIONES_COLOR.keys()),
-    "Administrador": [
-        "💰 Presupuesto",
-        "🤖 Creación de Contenido",
-        "📅 Programación de Publicaciones",
-        "🎪 Eventos",
-        "📊 Resultados",
-        "📁 Almacén Creativo",
-    ],
-    "Editor / Operación": [
-        "🤖 Creación de Contenido",
-        "📅 Programación de Publicaciones",
-        "🎪 Eventos",
-        "📁 Almacén Creativo",
-    ],
-    "Analista / Creativo": [
-        "🤖 Creación de Contenido",
-        "📊 Resultados",
-        "📁 Almacén Creativo",
-    ],
 }
 
 
@@ -158,21 +145,11 @@ def obtener_alertas_cuenta(id_cuenta):
 def inicializar_estado_limpio_por_sesion():
     asegurar_db_en_session()
 
-    if "cuenta_cliente" not in st.session_state:
-        st.session_state.cuenta_cliente = {
-            "id_cuenta": f"cta-{int(datetime.now().timestamp())}",
-            "admin_creado": False,
-            "admin_usuario": None,
-            "limite_usuarios": MAX_USUARIOS_PLAN_BASICO,
-            "usuarios": [],
-            "solicitudes_extra": [],
-        }
-
     if "usuario_activo" not in st.session_state:
         st.session_state.usuario_activo = None
 
-    if "perfil_pendiente_login" not in st.session_state:
-        st.session_state.perfil_pendiente_login = None
+    if "id_cuenta_activa" not in st.session_state:
+        st.session_state.id_cuenta_activa = None
 
     if "es_super_admin_plataforma" not in st.session_state:
         st.session_state.es_super_admin_plataforma = False
@@ -186,7 +163,6 @@ def inicializar_estado_limpio_por_sesion():
     if "fondo_clave" not in st.session_state:
         st.session_state.fondo_clave = "Negro sólido"
 
-    # Controles para desplegar/ocultar o dar/quitar espacio entre los 3 paneles
     if "mostrar_panel_izq" not in st.session_state:
         st.session_state.mostrar_panel_izq = True
     if "mostrar_panel_centro" not in st.session_state:
@@ -196,22 +172,56 @@ def inicializar_estado_limpio_por_sesion():
     if "modo_espacio" not in st.session_state:
         st.session_state.modo_espacio = "Equilibrado"
 
+    if "confirmar_borrado_id" not in st.session_state:
+        st.session_state.confirmar_borrado_id = None
 
-def registrar_cuenta_en_super_admin(cuenta):
-    cuentas_globales = cargar_json(REGISTRO_COMPRADORES_FILE, [])
-    admin_u = cuenta.get("admin_usuario") or {}
-    registro = {
-        "id_cuenta": cuenta.get("id_cuenta"),
-        "admin_nombre": admin_u.get("nombre", "Sin nombre"),
-        "admin_correo": admin_u.get("correo", ""),
-        "usuarios_actuales": len(cuenta.get("usuarios", [])),
-        "limite_usuarios": cuenta.get("limite_usuarios", MAX_USUARIOS_PLAN_BASICO),
-        "solicitudes_extra": cuenta.get("solicitudes_extra", []),
-        "actualizado": datetime.now().strftime("%Y-%m-%d %H:%M"),
-    }
-    cuentas_globales = [c for c in cuentas_globales if c.get("id_cuenta") != registro["id_cuenta"]]
-    cuentas_globales.append(registro)
-    guardar_json(REGISTRO_COMPRADORES_FILE, cuentas_globales)
+
+def autenticar_usuario_directo(correo_in, pass_in):
+    """Busca el correo y contraseña directamente en Superadmin o en cualquier cuenta creada."""
+    c_limpio = correo_in.strip().lower()
+    p_limpio = pass_in.strip()
+
+    if c_limpio == SUPER_ADMIN_CORREO.lower() and p_limpio == SUPER_ADMIN_PASS:
+        return (
+            {
+                "id": "usr-super-admin",
+                "nombre": SUPER_ADMIN_USUARIO,
+                "correo": SUPER_ADMIN_CORREO,
+                "rol": "Superadministrador",
+                "icono": "Analítica / Métricas",
+                "permisos": list(FUNCIONES_BASE),
+            },
+            "super-admin-global",
+            True,
+        )
+
+    cuentas = cargar_json(REGISTRO_COMPRADORES_FILE, [])
+    for cta in cuentas:
+        for usr in cta.get("usuarios", []):
+            if usr.get("correo", "").strip().lower() == c_limpio and usr.get("password", "") == p_limpio:
+                usr_copia = dict(usr)
+                if "permisos" not in usr_copia or not isinstance(usr_copia["permisos"], list):
+                    usr_copia["permisos"] = list(FUNCIONES_BASE)
+                return usr_copia, cta.get("id_cuenta"), False
+
+    return None, None, False
+
+
+def obtener_cuenta_por_id(id_cuenta):
+    cuentas = cargar_json(REGISTRO_COMPRADORES_FILE, [])
+    for cta in cuentas:
+        if cta.get("id_cuenta") == id_cuenta:
+            return cta
+    return None
+
+
+def guardar_cuenta_actualizada(cuenta_mod):
+    cuentas = cargar_json(REGISTRO_COMPRADORES_FILE, [])
+    cuenta_mod["usuarios_actuales"] = len(cuenta_mod.get("usuarios", []))
+    cuenta_mod["actualizado"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+    nuevas = [c for c in cuentas if c.get("id_cuenta") != cuenta_mod.get("id_cuenta")]
+    nuevas.append(cuenta_mod)
+    guardar_json(REGISTRO_COMPRADORES_FILE, nuevas)
 
 
 def aplicar_estilos_pre_app():
@@ -275,27 +285,6 @@ def aplicar_estilos_pre_app():
     border-radius: 16px;
     padding: 22px 24px;
     margin-bottom: 20px;
-}
-.pp-nf-card {
-    background: #101717;
-    border: 1px solid rgba(16, 245, 210, 0.3);
-    border-radius: 14px;
-    padding: 16px 12px;
-    text-align: center;
-    margin-bottom: 10px;
-}
-.pp-nf-icon {
-    width: 56px;
-    height: 56px;
-    border-radius: 14px;
-    margin: 0 auto 10px auto;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: rgba(16, 245, 210, 0.14);
-    border: 1px solid rgba(16, 245, 210, 0.5);
-    color: #10f5d2;
-    font-size: 1.4rem;
 }
 </style>"""
     st.markdown(css, unsafe_allow_html=True)
@@ -450,6 +439,112 @@ def render_encabezado_grande():
     st.markdown(html, unsafe_allow_html=True)
 
 
+def render_portada_acceso_directo():
+    """Portada inicial única: cualquier usuario (Admin o miembro creado) entra directo con su correo y contraseña."""
+    render_encabezado_grande()
+
+    col_l, col_c, col_r = st.columns([1.2, 2.6, 1.2])
+    with col_c:
+        st.markdown('<div class="pp-card-panel">', unsafe_allow_html=True)
+        tab_login, tab_registro = st.tabs(["🔑 Iniciar Sesión en PERFECT POINT", "✨ Crear Cuenta Nueva (Administrador)"])
+
+        with tab_login:
+            st.caption("Ingresa directamente con el correo y contraseña asignados a tu usuario.")
+            with st.form("form_login_directo_pp"):
+                correo_in = st.text_input("Correo electrónico", placeholder="usuario@tumarca.com")
+                pass_in = st.text_input("Contraseña", type="password", placeholder="Tu contraseña")
+                entrar = st.form_submit_button("Entrar a PERFECT POINT", use_container_width=True)
+
+                if entrar:
+                    if not correo_in.strip() or not pass_in.strip():
+                        st.warning("Ingresa tu correo y contraseña.")
+                    else:
+                        usr_ok, cta_id, es_sa = autenticar_usuario_directo(correo_in, pass_in)
+                        if usr_ok:
+                            st.session_state.usuario_activo = usr_ok
+                            st.session_state.id_cuenta_activa = cta_id
+                            st.session_state.es_super_admin_plataforma = es_sa
+                            permitidos = obtener_secciones_usuario(usr_ok, es_sa)
+                            st.session_state.seccion_activa = permitidos[0] if permitidos else "💰 Presupuesto"
+                            st.rerun()
+                        else:
+                            st.error("Correo o contraseña incorrectos. Verifica los datos compartidos por tu administrador.")
+
+        with tab_registro:
+            st.caption(
+                "Para clientes nuevos de **PERFECT POINT**. "
+                "El plan base incluye **3 usuarios** (tu Administrador + 2 usuarios de equipo)."
+            )
+            with st.form("form_crear_admin_nuevo"):
+                nombre = st.text_input("Nombre del Administrador o Agencia", placeholder="Ej. Luis / Mi Agencia")
+                correo = st.text_input("Correo electrónico", placeholder="admin@tumarca.com")
+                password = st.text_input("Contraseña", type="password", placeholder="Crea una contraseña")
+                crear_cta = st.form_submit_button("Crear Cuenta y Entrar", use_container_width=True)
+
+                if crear_cta:
+                    c_limpio = correo.strip().lower()
+                    p_limpio = password.strip()
+                    n_limpio = nombre.strip()
+
+                    if not n_limpio or not c_limpio or not p_limpio:
+                        st.warning("Completa nombre, correo y contraseña.")
+                    else:
+                        # Verificar que el correo no exista ya
+                        usr_existe, _, _ = autenticar_usuario_directo(c_limpio, p_limpio)
+                        cuentas_existentes = cargar_json(REGISTRO_COMPRADORES_FILE, [])
+                        correo_duplicado = c_limpio == SUPER_ADMIN_CORREO.lower() or any(
+                            u.get("correo", "").strip().lower() == c_limpio
+                            for c in cuentas_existentes
+                            for u in c.get("usuarios", [])
+                        )
+                        if usr_existe or correo_duplicado:
+                            st.error("Ese correo ya está registrado. Inicia sesión en la pestaña 'Iniciar Sesión'.")
+                        else:
+                            id_nueva = f"cta-{int(datetime.now().timestamp())}"
+                            admin_perfil = {
+                                "id": f"usr-admin-{int(datetime.now().timestamp())}",
+                                "nombre": n_limpio,
+                                "correo": correo.strip(),
+                                "password": p_limpio,
+                                "rol": "Administrador",
+                                "icono": "Analítica / Métricas",
+                                "permisos": list(FUNCIONES_BASE),
+                            }
+                            nueva_cuenta = {
+                                "id_cuenta": id_nueva,
+                                "admin_nombre": n_limpio,
+                                "admin_correo": correo.strip(),
+                                "usuarios_actuales": 1,
+                                "limite_usuarios": MAX_USUARIOS_PLAN_BASICO,
+                                "usuarios": [admin_perfil],
+                                "solicitudes_extra": [],
+                                "actualizado": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                            }
+                            cuentas_existentes.append(nueva_cuenta)
+                            guardar_json(REGISTRO_COMPRADORES_FILE, cuentas_existentes)
+
+                            st.session_state.usuario_activo = admin_perfil
+                            st.session_state.id_cuenta_activa = id_nueva
+                            st.session_state.es_super_admin_plataforma = False
+                            st.session_state.seccion_activa = FUNCIONES_BASE[0]
+                            st.rerun()
+
+        st.markdown("</div>", unsafe_allow_html=True)
+
+
+def obtener_secciones_usuario(usuario, es_super_admin):
+    if es_super_admin:
+        return list(FUNCIONES_BASE) + ["👥 Equipo y Permisos", "🔐 Administrar Cuentas"]
+
+    rol = usuario.get("rol", "Usuario")
+    if rol == "Administrador":
+        return list(FUNCIONES_BASE) + ["👥 Equipo y Permisos"]
+
+    permisos = usuario.get("permisos", [])
+    validos = [p for p in FUNCIONES_BASE if p in permisos]
+    return validos if validos else [FUNCIONES_BASE[0]]
+
+
 def render_titulo_centro_con_logo():
     logo_b64 = img_a_base64("LOGO Y TARJETAS POINT GRID (1).png")
     logo_img = (
@@ -467,7 +562,6 @@ def render_titulo_centro_con_logo():
 
 
 def render_barra_funciones_horizontal(secciones_permitidas):
-    """Barra horizontal limpia tipo video de referencia con acentos de color por función."""
     cols = st.columns(len(secciones_permitidas))
     for idx, nombre_sec in enumerate(secciones_permitidas):
         color_hex = FUNCIONES_COLOR.get(nombre_sec, "#10f5d2")
@@ -486,7 +580,6 @@ def render_barra_funciones_horizontal(secciones_permitidas):
 
 
 def render_controles_espacio_y_paneles():
-    """Permite desplegar/ocultar cada apartado y dar o quitar espacio al centro."""
     with st.expander("📐 Desplegar / Ajustar Espacio de Paneles", expanded=False):
         c1, c2, c3, c4 = st.columns([1.2, 1.2, 1.2, 1.6])
         with c1:
@@ -514,179 +607,6 @@ def render_controles_espacio_y_paneles():
                 index=["Equilibrado", "Ampliar Centro", "Compacto"].index(st.session_state.modo_espacio),
                 key="sel_modo_espacio",
             )
-
-
-def render_paso1_crear_admin_comprador():
-    render_encabezado_grande()
-
-    col_l, col_c, col_r = st.columns([1.2, 2.6, 1.2])
-    with col_c:
-        st.markdown('<div class="pp-card-panel">', unsafe_allow_html=True)
-        st.markdown("### Crea tu Usuario Administrador")
-        st.caption(
-            "Inicia tu espacio de **PERFECT POINT**. "
-            "El plan base incluye **3 usuarios** (el administrador de tu cuenta + 2 usuarios)."
-        )
-
-        with st.form("form_crear_admin_cliente"):
-            nombre = st.text_input("Nombre de Usuario o Marca / Agencia", placeholder="Ej. Tu Nombre / Marca")
-            correo = st.text_input("Correo electrónico", placeholder="admin@tumarca.com")
-            password = st.text_input("Contraseña", type="password", placeholder="Ingresa tu contraseña")
-            guardar = st.form_submit_button("Ingresar / Crear Administrador", use_container_width=True)
-
-            if guardar:
-                correo_limpio = correo.strip().lower()
-                pass_limpia = password.strip()
-                nombre_limpio = nombre.strip()
-
-                if correo_limpio == SUPER_ADMIN_CORREO.lower() and pass_limpia == SUPER_ADMIN_PASS:
-                    st.session_state.es_super_admin_plataforma = True
-                    st.session_state.usuario_activo = {
-                        "id": "usr-super-admin",
-                        "nombre": nombre_limpio if nombre_limpio else SUPER_ADMIN_USUARIO,
-                        "correo": SUPER_ADMIN_CORREO,
-                        "rol": "Superadministrador",
-                        "icono": "Analítica / Métricas",
-                    }
-                    st.session_state.seccion_activa = MODULOS_POR_ROL["Superadministrador"][0]
-                    st.rerun()
-
-                if not nombre_limpio or not correo_limpio or not pass_limpia:
-                    st.warning("Completa nombre, correo y contraseña.")
-                else:
-                    admin_perfil = {
-                        "id": "usr-admin-1",
-                        "nombre": nombre_limpio,
-                        "correo": correo.strip(),
-                        "password": pass_limpia,
-                        "rol": "Administrador",
-                        "icono": "Analítica / Métricas",
-                    }
-                    cuenta = st.session_state.cuenta_cliente
-                    cuenta["admin_creado"] = True
-                    cuenta["admin_usuario"] = admin_perfil
-                    cuenta["usuarios"] = [admin_perfil]
-                    registrar_cuenta_en_super_admin(cuenta)
-                    st.rerun()
-
-        st.markdown("</div>", unsafe_allow_html=True)
-
-
-def render_login_perfil_seleccionado():
-    render_encabezado_grande()
-    perfil = st.session_state.perfil_pendiente_login
-
-    col_l, col_c, col_r = st.columns([1.2, 2.6, 1.2])
-    with col_c:
-        st.markdown('<div class="pp-card-panel">', unsafe_allow_html=True)
-        st.markdown(f"### Acceso a PERFECT POINT — {perfil['nombre']}")
-        st.caption(f"Rol asignado: **{perfil['rol']}**")
-
-        with st.form("form_login_perfil"):
-            correo_in = st.text_input("Correo electrónico", value=perfil.get("correo", ""))
-            pass_in = st.text_input("Contraseña", type="password")
-            entrar_ok = st.form_submit_button("Entrar a PERFECT POINT", use_container_width=True)
-
-            if entrar_ok:
-                if correo_in.strip().lower() == perfil.get("correo", "").lower() and pass_in == perfil.get("password", ""):
-                    st.session_state.usuario_activo = perfil
-                    st.session_state.perfil_pendiente_login = None
-                    permitidos = MODULOS_POR_ROL.get(perfil.get("rol", "Editor / Operación"), MODULOS_POR_ROL["Editor / Operación"])
-                    st.session_state.seccion_activa = permitidos[0]
-                    st.rerun()
-                else:
-                    st.error("Correo o contraseña incorrectos para este usuario.")
-
-        if st.button("← Volver a perfiles", use_container_width=True):
-            st.session_state.perfil_pendiente_login = None
-            st.rerun()
-
-        st.markdown("</div>", unsafe_allow_html=True)
-
-
-def render_paso2_perfiles_y_creacion_centrada():
-    render_encabezado_grande()
-
-    cuenta = st.session_state.cuenta_cliente
-    admin_u = cuenta.get("admin_usuario") or {}
-    usuarios = cuenta.get("usuarios", [])
-    limite = cuenta.get("limite_usuarios", MAX_USUARIOS_PLAN_BASICO)
-
-    col_l, col_c, col_r = st.columns([1.2, 2.6, 1.2])
-    with col_c:
-        st.markdown('<div class="pp-card-panel">', unsafe_allow_html=True)
-        st.success(
-            f"Usuario Administrador creado: **{admin_u.get('nombre', '')}** "
-            f"({admin_u.get('correo', '')}) • Cupo del plan base: **{len(usuarios)}/{limite} usuarios**"
-        )
-        st.markdown("### ¿Quién va a entrar? Perfiles de tu cuenta")
-        st.caption("Elige un perfil e inicia sesión para acceder solo a las funciones de tu rol.")
-
-        if usuarios:
-            cols = st.columns(min(len(usuarios), 3))
-            for i, usr in enumerate(usuarios):
-                with cols[i % 3]:
-                    fa_icon = ICONOS_MARKETING.get(usr.get("icono", ""), "fa-user")
-                    tile_html = f"""<div class="pp-nf-card">
-<div class="pp-nf-icon"><i class="fa-solid {fa_icon}"></i></div>
-<div style="font-weight:800; font-size:0.98rem;">{usr["nombre"]}</div>
-<div style="font-size:0.76rem; color:#cbd5e1; word-break:break-word;">{usr["correo"]}</div>
-<div style="font-size:0.74rem; color:#10f5d2; margin-top:4px;">{usr["rol"]}</div>
-</div>"""
-                    st.markdown(tile_html, unsafe_allow_html=True)
-                    if st.button(f"Entrar • {usr['nombre']}", key=f"btn_entrar_{usr['id']}", use_container_width=True):
-                        st.session_state.perfil_pendiente_login = usr
-                        st.rerun()
-
-        st.divider()
-        st.markdown("#### + Crear nuevo usuario en esta cuenta")
-
-        with st.form("form_crear_usuario_netflix", clear_on_submit=True):
-            f1, f2 = st.columns(2)
-            with f1:
-                nom_u = st.text_input("Nombre del usuario")
-                cor_u = st.text_input("Correo electrónico")
-            with f2:
-                pas_u = st.text_input("Contraseña", type="password")
-                ico_u = st.selectbox("Ícono de marketing", list(ICONOS_MARKETING.keys()))
-
-            rol_u = st.selectbox("Rol y acceso a módulos", ["Editor / Operación", "Analista / Creativo"])
-            btn_crear_u = st.form_submit_button("Crear usuario", use_container_width=True)
-
-            if btn_crear_u:
-                if not nom_u.strip() or not cor_u.strip() or not pas_u.strip():
-                    st.warning("Completa nombre, correo y contraseña.")
-                elif len(usuarios) >= limite:
-                    cuenta["solicitudes_extra"].append(
-                        {
-                            "nombre": nom_u.strip(),
-                            "correo": cor_u.strip(),
-                            "password": pas_u.strip(),
-                            "rol": rol_u,
-                            "icono": ico_u,
-                            "fecha": datetime.now().strftime("%Y-%m-%d %H:%M"),
-                        }
-                    )
-                    registrar_cuenta_en_super_admin(cuenta)
-                    st.error(
-                        f"Alcanzaste el límite de {limite} usuarios del plan básico. "
-                        "Se registró la solicitud de usuario adicional (con costo extra) para aprobarla tras confirmar el pago."
-                    )
-                else:
-                    nuevo_u = {
-                        "id": f"usr-{len(usuarios) + 1}-{int(datetime.now().timestamp())}",
-                        "nombre": nom_u.strip(),
-                        "correo": cor_u.strip(),
-                        "password": pas_u.strip(),
-                        "rol": rol_u,
-                        "icono": ico_u,
-                    }
-                    cuenta["usuarios"].append(nuevo_u)
-                    registrar_cuenta_en_super_admin(cuenta)
-                    st.success(f"Usuario **{nuevo_u['nombre']}** creado.")
-                    st.rerun()
-
-        st.markdown("</div>", unsafe_allow_html=True)
 
 
 def render_topbar_usuario_y_fondos():
@@ -729,10 +649,11 @@ def render_topbar_usuario_y_fondos():
                 st.session_state.fondo_clave = nuevo_fondo
                 st.rerun()
         with s3:
-            if st.button("Salir / Perfiles", use_container_width=True):
+            if st.button("Cerrar Sesión", use_container_width=True):
                 st.session_state.usuario_activo = None
-                st.session_state.perfil_pendiente_login = None
+                st.session_state.id_cuenta_activa = None
                 st.session_state.es_super_admin_plataforma = False
+                st.session_state.confirmar_borrado_id = None
                 st.rerun()
 
 
@@ -792,8 +713,216 @@ def render_panel_izquierdo_config_y_marcas():
                 st.rerun()
 
 
+def render_gestion_equipo_y_permisos():
+    """Permite al Administrador crear usuarios con acceso directo y elegir exactamente qué módulos ve cada uno."""
+    st.markdown("### 👥 Gestión de Equipo y Permisos de Acceso")
+    st.caption(
+        "Crea los usuarios de tu equipo y marca qué apartados puede ver cada uno. "
+        "Una vez creados, entran directamente desde la portada inicial de **PERFECT POINT** con su correo y contraseña."
+    )
+
+    cuentas = cargar_json(REGISTRO_COMPRADORES_FILE, [])
+    if not cuentas:
+        st.info("No hay cuentas registradas aún.")
+        return
+
+    if st.session_state.es_super_admin_plataforma:
+        opciones_cta = {f"{c.get('admin_nombre')} ({c.get('id_cuenta')})": c.get("id_cuenta") for c in cuentas}
+        etiqueta_sel = st.selectbox("Selecciona cuenta a administrar:", list(opciones_cta.keys()))
+        cuenta = obtener_cuenta_por_id(opciones_cta[etiqueta_sel])
+    else:
+        cuenta = obtener_cuenta_por_id(st.session_state.id_cuenta_activa)
+
+    if not cuenta:
+        st.warning("No se encontró la cuenta activa.")
+        return
+
+    usuarios = cuenta.get("usuarios", [])
+    limite = int(cuenta.get("limite_usuarios", MAX_USUARIOS_PLAN_BASICO))
+    st.info(f"Cupo actual de la cuenta: **{len(usuarios)}/{limite} usuarios**")
+
+    with st.expander("➕ Crear nuevo usuario y definir sus permisos", expanded=True):
+        with st.form("form_crear_miembro_permisos", clear_on_submit=True):
+            c1, c2 = st.columns(2)
+            with c1:
+                nom_u = st.text_input("Nombre del usuario")
+                cor_u = st.text_input("Correo electrónico de acceso")
+            with c2:
+                pas_u = st.text_input("Contraseña de acceso", type="password")
+                ico_u = st.selectbox("Ícono", list(ICONOS_MARKETING.keys()))
+
+            st.markdown("**Selecciona qué pantallas puede ver este usuario:**")
+            perm_cols = st.columns(3)
+            permisos_elegidos = []
+            for idx_p, mod_nombre in enumerate(FUNCIONES_BASE):
+                with perm_cols[idx_p % 3]:
+                    if st.checkbox(mod_nombre, value=True, key=f"new_perm_{idx_p}"):
+                        permisos_elegidos.append(mod_nombre)
+
+            guardar_u = st.form_submit_button("Crear Usuario con estos Permisos", use_container_width=True)
+
+            if guardar_u:
+                c_limpio = cor_u.strip().lower()
+                if not nom_u.strip() or not c_limpio or not pas_u.strip():
+                    st.warning("Completa nombre, correo y contraseña.")
+                elif not permisos_elegidos:
+                    st.warning("Selecciona al menos una pantalla para este usuario.")
+                elif len(usuarios) >= limite:
+                    cuenta.setdefault("solicitudes_extra", []).append(
+                        {
+                            "nombre": nom_u.strip(),
+                            "correo": cor_u.strip(),
+                            "fecha": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                        }
+                    )
+                    guardar_cuenta_actualizada(cuenta)
+                    st.error(
+                        f"Alcanzaste el límite de {limite} usuarios del plan. "
+                        "Se notificó la solicitud de cupo adicional al Superadministrador."
+                    )
+                else:
+                    nuevo_u = {
+                        "id": f"usr-{len(usuarios) + 1}-{int(datetime.now().timestamp())}",
+                        "nombre": nom_u.strip(),
+                        "correo": cor_u.strip(),
+                        "password": pas_u.strip(),
+                        "rol": "Miembro de Equipo",
+                        "icono": ico_u,
+                        "permisos": permisos_elegidos,
+                    }
+                    cuenta["usuarios"].append(nuevo_u)
+                    guardar_cuenta_actualizada(cuenta)
+                    st.success(
+                        f"Usuario **{nuevo_u['nombre']}** creado. Ya puedes compartirle su correo (`{nuevo_u['correo']}`) "
+                        "y contraseña para que entre directamente desde la portada inicial."
+                    )
+                    st.rerun()
+
+    st.divider()
+    st.markdown("#### Usuarios activos y edición de permisos")
+    for idx_u, usr in enumerate(usuarios):
+        with st.container(border=True):
+            st.markdown(f"**{usr.get('nombre')}** (`{usr.get('correo')}`) — *{usr.get('rol')}*")
+            if usr.get("rol") == "Administrador":
+                st.caption("El Administrador tiene acceso completo a todos los módulos de la cuenta.")
+            else:
+                actuales = usr.get("permisos", list(FUNCIONES_BASE))
+                nuevos_perm = []
+                p_cols = st.columns(3)
+                for idx_m, mod_n in enumerate(FUNCIONES_BASE):
+                    with p_cols[idx_m % 3]:
+                        checked = st.checkbox(
+                            mod_n,
+                            value=(mod_n in actuales),
+                            key=f"edit_perm_{usr['id']}_{idx_m}",
+                        )
+                        if checked:
+                            nuevos_perm.append(mod_n)
+
+                if st.button("💾 Guardar cambios de permisos", key=f"save_perm_{usr['id']}_{idx_u}"):
+                    if not nuevos_perm:
+                        st.warning("Debe tener al menos un apartado activo.")
+                    else:
+                        usr["permisos"] = nuevos_perm
+                        guardar_cuenta_actualizada(cuenta)
+                        st.success(f"Permisos actualizados para {usr.get('nombre')}.")
+                        st.rerun()
+
+
+def render_admin_cuentas_super_admin():
+    """Panel exclusivo de Superadministrador con ajuste de cupos y borrado con alerta de confirmación."""
+    st.markdown("### 🔐 Administración de Cuentas, Usuarios y Pruebas")
+    cuentas = cargar_json(REGISTRO_COMPRADORES_FILE, [])
+
+    if not cuentas:
+        st.info("Aún no hay cuentas de clientes registradas.")
+        return
+
+    for idx_c, cta in enumerate(list(cuentas)):
+        id_cta = cta.get("id_cuenta")
+        with st.container(border=True):
+            h1, h2 = st.columns([3.2, 1.2])
+            with h1:
+                st.markdown(
+                    f"**Cuenta:** `{id_cta}` — **Admin:** {cta.get('admin_nombre')} ({cta.get('admin_correo')})"
+                )
+                st.caption(
+                    f"Usuarios: {len(cta.get('usuarios', []))}/{cta.get('limite_usuarios', 3)} • "
+                    f"Solicitudes extra: {len(cta.get('solicitudes_extra', []))} • "
+                    f"Actualizado: {cta.get('actualizado')}"
+                )
+            with h2:
+                if st.button("🗑️ Borrar cuenta", key=f"ask_del_cta_{id_cta}_{idx_c}", use_container_width=True):
+                    st.session_state.confirmar_borrado_id = f"CTA::{id_cta}"
+                    st.rerun()
+
+            # Alerta de confirmación para borrar cuenta completa
+            if st.session_state.confirmar_borrado_id == f"CTA::{id_cta}":
+                st.warning(
+                    f"⚠️ **¿Estás seguro que quieres borrarlo?** Se eliminará la cuenta **{cta.get('admin_nombre')}** "
+                    "y todos sus usuarios asociados de forma permanente."
+                )
+                c_si, c_no = st.columns(2)
+                with c_si:
+                    if st.button("✅ Sí, borrar definitivamente", key=f"conf_del_cta_{id_cta}", use_container_width=True):
+                        restantes = [c for c in cuentas if c.get("id_cuenta") != id_cta]
+                        guardar_json(REGISTRO_COMPRADORES_FILE, restantes)
+                        st.session_state.confirmar_borrado_id = None
+                        st.success("Cuenta eliminada.")
+                        st.rerun()
+                with c_no:
+                    if st.button("❌ Cancelar", key=f"canc_del_cta_{id_cta}", use_container_width=True):
+                        st.session_state.confirmar_borrado_id = None
+                        st.rerun()
+
+            nuevo_lim = st.number_input(
+                "Ajustar límite de usuarios de esta cuenta",
+                min_value=1,
+                max_value=100,
+                value=int(cta.get("limite_usuarios", 3)),
+                step=1,
+                key=f"super_lim_final_{id_cta}_{idx_c}",
+            )
+            if nuevo_lim != cta.get("limite_usuarios"):
+                cta["limite_usuarios"] = int(nuevo_lim)
+                guardar_cuenta_actualizada(cta)
+                st.success("Límite actualizado.")
+
+            # Listado de usuarios individuales de la cuenta con borrado confirmado
+            usuarios_cta = cta.get("usuarios", [])
+            if usuarios_cta:
+                st.markdown("**Usuarios dentro de esta cuenta:**")
+                for idx_u, usr in enumerate(list(usuarios_cta)):
+                    u_id = usr.get("id", f"u-{idx_u}")
+                    u_col1, u_col2 = st.columns([3.2, 1.2])
+                    with u_col1:
+                        st.write(f"• **{usr.get('nombre')}** (`{usr.get('correo')}`) — *{usr.get('rol')}*")
+                    with u_col2:
+                        if st.button("🗑️ Borrar usuario", key=f"ask_del_usr_{id_cta}_{u_id}_{idx_u}", use_container_width=True):
+                            st.session_state.confirmar_borrado_id = f"USR::{id_cta}::{u_id}"
+                            st.rerun()
+
+                    if st.session_state.confirmar_borrado_id == f"USR::{id_cta}::{u_id}":
+                        st.warning(
+                            f"⚠️ **¿Estás seguro que quieres borrarlo?** El usuario **{usr.get('nombre')}** "
+                            f"(`{usr.get('correo')}`) perderá el acceso."
+                        )
+                        u_si, u_no = st.columns(2)
+                        with u_si:
+                            if st.button("✅ Sí, borrar usuario", key=f"conf_del_usr_{id_cta}_{u_id}", use_container_width=True):
+                                cta["usuarios"] = [u for u in usuarios_cta if u.get("id") != u_id]
+                                guardar_cuenta_actualizada(cta)
+                                st.session_state.confirmar_borrado_id = None
+                                st.success("Usuario borrado.")
+                                st.rerun()
+                        with u_no:
+                            if st.button("❌ Cancelar", key=f"canc_del_usr_{id_cta}_{u_id}", use_container_width=True):
+                                st.session_state.confirmar_borrado_id = None
+                                st.rerun()
+
+
 def render_micro_alertas_en_pantalla():
-    id_cuenta = st.session_state.cuenta_cliente.get("id_cuenta", "default")
+    id_cuenta = st.session_state.id_cuenta_activa or "default"
     todas_alertas = obtener_alertas_cuenta(id_cuenta)
     datos_alerta = todas_alertas[id_cuenta]
     activas = datos_alerta["activas"]
@@ -896,40 +1025,6 @@ def render_micro_alertas_en_pantalla():
                         st.rerun()
 
 
-def render_admin_cuentas_super_admin():
-    st.markdown("### 🔐 Administración de Cuentas y Cupos")
-    cuentas = cargar_json(REGISTRO_COMPRADORES_FILE, [])
-
-    if not cuentas:
-        st.info("Aún no hay cuentas de compradores registradas.")
-        return
-
-    for idx, cta in enumerate(cuentas):
-        with st.container(border=True):
-            st.markdown(
-                f"**Cuenta:** `{cta.get('id_cuenta')}` — **Admin:** {cta.get('admin_nombre')} ({cta.get('admin_correo')})"
-            )
-            st.caption(
-                f"Usuarios: {cta.get('usuarios_actuales', 0)}/{cta.get('limite_usuarios', 3)} • "
-                f"Solicitudes extra: {len(cta.get('solicitudes_extra', []))} • "
-                f"Actualizado: {cta.get('actualizado')}"
-            )
-            nuevo_lim = st.number_input(
-                "Ajustar límite de usuarios de esta cuenta",
-                min_value=1,
-                max_value=100,
-                value=int(cta.get("limite_usuarios", 3)),
-                step=1,
-                key=f"super_lim_final_{idx}",
-            )
-            if nuevo_lim != cta.get("limite_usuarios"):
-                cta["limite_usuarios"] = int(nuevo_lim)
-                guardar_json(REGISTRO_COMPRADORES_FILE, cuentas)
-                if st.session_state.cuenta_cliente.get("id_cuenta") == cta.get("id_cuenta"):
-                    st.session_state.cuenta_cliente["limite_usuarios"] = int(nuevo_lim)
-                st.success("Límite actualizado.")
-
-
 def ejecutar_modulo_existente(nombre_seccion):
     asegurar_db_en_session()
     mapa = {
@@ -962,14 +1057,7 @@ def main():
 
     if not st.session_state.usuario_activo:
         aplicar_estilos_pre_app()
-        if st.session_state.perfil_pendiente_login:
-            render_login_perfil_seleccionado()
-            return
-        cuenta = st.session_state.cuenta_cliente
-        if not cuenta.get("admin_creado") or not cuenta.get("usuarios"):
-            render_paso1_crear_admin_comprador()
-        else:
-            render_paso2_perfiles_y_creacion_centrada()
+        render_portada_acceso_directo()
         return
 
     aplicar_estilos_app_activa(st.session_state.tema_app, st.session_state.fondo_clave)
@@ -1010,8 +1098,10 @@ def main():
             if marca_actual:
                 st.caption(f"Trabajando actualmente en: **{marca_actual}**")
 
-            rol_actual = st.session_state.usuario_activo.get("rol", "Editor / Operación")
-            secciones = MODULOS_POR_ROL.get(rol_actual, MODULOS_POR_ROL["Editor / Operación"])
+            secciones = obtener_secciones_usuario(
+                st.session_state.usuario_activo,
+                st.session_state.es_super_admin_plataforma,
+            )
             if st.session_state.seccion_activa not in secciones:
                 st.session_state.seccion_activa = secciones[0]
 
@@ -1019,7 +1109,9 @@ def main():
             st.divider()
 
             seleccion = st.session_state.seccion_activa
-            if seleccion == "🔐 Administrar Cuentas" and st.session_state.es_super_admin_plataforma:
+            if seleccion == "👥 Equipo y Permisos":
+                render_gestion_equipo_y_permisos()
+            elif seleccion == "🔐 Administrar Cuentas" and st.session_state.es_super_admin_plataforma:
                 render_admin_cuentas_super_admin()
             else:
                 ejecutar_modulo_existente(seleccion)
