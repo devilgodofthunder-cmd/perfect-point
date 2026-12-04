@@ -11,7 +11,6 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
-ALERTAS_FILE = "alertas_perfect_point.json"
 REGISTRO_COMPRADORES_FILE = "cuentas_clientes_pp.json"
 MAX_USUARIOS_PLAN_BASICO = 3
 
@@ -96,7 +95,7 @@ def inicializar_estado_limpio_por_sesion():
         st.session_state.es_super_admin_plataforma = False
 
     if "seccion_activa" not in st.session_state:
-        st.session_state.seccion_activa = "1. Presupuesto y Gastos"
+        st.session_state.seccion_activa = "💰 Presupuesto"
 
     if "tema_app" not in st.session_state:
         st.session_state.tema_app = "oscuro"
@@ -154,25 +153,55 @@ def registrar_cuenta_en_super_admin(cuenta):
     guardar_json(REGISTRO_COMPRADORES_FILE, cuentas_globales)
 
 
+def css_botones_seguro(es_claro=False):
+    btn_bg = "#0f766e" if es_claro else "#0f2e29"
+    btn_bg_hover = "#0d9488" if es_claro else "#14473f"
+    btn_txt = "#ffffff" if es_claro else "#e6fff9"
+    btn_borde = "#0f766e" if es_claro else "#00ffcc"
+    return f"""
+        .stButton > button,
+        .stFormSubmitButton > button {{
+            background-color: {btn_bg} !important;
+            color: {btn_txt} !important;
+            border: 1px solid {btn_borde} !important;
+            border-radius: 10px !important;
+            font-weight: 700 !important;
+            opacity: 1 !important;
+        }}
+        .stButton > button *,
+        .stFormSubmitButton > button * {{
+            color: {btn_txt} !important;
+        }}
+        .stButton > button:hover,
+        .stFormSubmitButton > button:hover {{
+            background-color: {btn_bg_hover} !important;
+            color: #ffffff !important;
+            border-color: #00ffcc !important;
+        }}
+    """
+
+
 def aplicar_estilos_pre_app():
     st.markdown(
-        """
+        f"""
         <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
         <style>
-            [data-testid="stSidebar"] { display: none; }
+            [data-testid="stSidebar"] {{ display: none; }}
 
-            .stApp {
+            .stApp {{
                 background: radial-gradient(circle at 50% 10%, #142f2a 0%, #090c0c 58%, #050606 100%);
                 color: #f4f7f6;
-            }
+            }}
 
-            .block-container {
+            .block-container {{
                 padding-top: 1.4rem;
                 padding-bottom: 2.5rem;
                 max-width: 1120px;
-            }
+            }}
 
-            .pp-hero-box {
+            {css_botones_seguro(es_claro=False)}
+
+            .pp-hero-box {{
                 background: linear-gradient(135deg, rgba(15, 24, 23, 0.92), rgba(12, 48, 42, 0.75));
                 border: 1px solid rgba(0, 255, 204, 0.3);
                 border-radius: 20px;
@@ -180,50 +209,50 @@ def aplicar_estilos_pre_app():
                 backdrop-filter: blur(12px);
                 margin-bottom: 20px;
                 box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
-            }
+            }}
 
-            .pp-brand-heading {
+            .pp-brand-heading {{
                 font-size: 2.1rem;
                 font-weight: 900;
                 letter-spacing: 1.5px;
                 color: #ffffff;
                 margin: 0;
                 line-height: 1.1;
-            }
+            }}
 
-            .pp-brand-sub {
+            .pp-brand-sub {{
                 color: #00ffcc;
                 font-size: 0.92rem;
                 font-weight: 700;
                 letter-spacing: 2px;
                 text-transform: uppercase;
                 margin-top: 6px;
-            }
+            }}
 
-            .pp-card-panel {
+            .pp-card-panel {{
                 background: rgba(15, 18, 18, 0.88);
                 border: 1px solid rgba(255, 255, 255, 0.1);
                 border-radius: 16px;
                 padding: 20px 22px;
                 backdrop-filter: blur(12px);
                 margin-bottom: 16px;
-            }
+            }}
 
-            .pp-nf-card {
+            .pp-nf-card {{
                 background: rgba(20, 25, 25, 0.95);
                 border: 1px solid rgba(0, 255, 204, 0.25);
                 border-radius: 14px;
                 padding: 16px 12px;
                 text-align: center;
                 transition: transform 0.2s ease, border-color 0.2s ease;
-            }
+            }}
 
-            .pp-nf-card:hover {
+            .pp-nf-card:hover {{
                 transform: translateY(-4px);
                 border-color: #00ffcc;
-            }
+            }}
 
-            .pp-nf-icon {
+            .pp-nf-icon {{
                 width: 58px;
                 height: 58px;
                 border-radius: 14px;
@@ -235,7 +264,7 @@ def aplicar_estilos_pre_app():
                 border: 1px solid rgba(0, 255, 204, 0.45);
                 color: #00ffcc;
                 font-size: 1.45rem;
-            }
+            }}
         </style>
         """,
         unsafe_allow_html=True,
@@ -284,6 +313,8 @@ def aplicar_estilos_app_activa(tema, fondo_archivo):
                 padding-top: 1.1rem;
                 padding-bottom: 2.5rem;
             }}
+
+            {css_botones_seguro(es_claro=es_claro)}
 
             .pp-user-pill {{
                 display: inline-flex;
@@ -362,7 +393,6 @@ def aplicar_estilos_app_activa(tema, fondo_archivo):
 
 
 def render_encabezado_grande():
-    """Logo integrado sin cuadro blanco sobre el fondo."""
     logo_b64 = img_a_base64("LOGO Y TARJETAS POINT GRID (1).png")
     st.markdown('<div class="pp-hero-box">', unsafe_allow_html=True)
     c_logo, c_txt = st.columns([1.2, 4.8])
@@ -385,49 +415,7 @@ def render_encabezado_grande():
     st.markdown("</div>", unsafe_allow_html=True)
 
 
-def render_panel_super_admin_plataforma():
-    render_encabezado_grande()
-    st.markdown("### Gestión de Cuentas y Cupos")
-    col_top1, col_top2 = st.columns([3, 1])
-    with col_top1:
-        st.caption(f"Sesión activa: {SUPER_ADMIN_USUARIO} ({SUPER_ADMIN_CORREO})")
-    with col_top2:
-        if st.button("Cerrar sesión", use_container_width=True):
-            st.session_state.es_super_admin_plataforma = False
-            st.rerun()
-
-    cuentas = cargar_json(REGISTRO_COMPRADORES_FILE, [])
-    if not cuentas:
-        st.info("Aún no hay cuentas de clientes registradas.")
-    else:
-        for idx, cta in enumerate(cuentas):
-            with st.container(border=True):
-                st.markdown(
-                    f"**Cuenta:** `{cta.get('id_cuenta')}` — **Admin:** {cta.get('admin_nombre')} ({cta.get('admin_correo')})"
-                )
-                st.caption(
-                    f"Usuarios: {cta.get('usuarios_actuales', 0)}/{cta.get('limite_usuarios', 3)} • "
-                    f"Solicitudes extra: {len(cta.get('solicitudes_extra', []))} • "
-                    f"Actualizado: {cta.get('actualizado')}"
-                )
-                nuevo_lim = st.number_input(
-                    "Límite de usuarios de esta cuenta",
-                    min_value=1,
-                    max_value=100,
-                    value=int(cta.get("limite_usuarios", 3)),
-                    step=1,
-                    key=f"super_lim_{idx}",
-                )
-                if nuevo_lim != cta.get("limite_usuarios"):
-                    cta["limite_usuarios"] = int(nuevo_lim)
-                    guardar_json(REGISTRO_COMPRADORES_FILE, cuentas)
-                    if st.session_state.cuenta_cliente.get("id_cuenta") == cta.get("id_cuenta"):
-                        st.session_state.cuenta_cliente["limite_usuarios"] = int(nuevo_lim)
-                    st.success("Límite actualizado.")
-
-
 def render_paso1_crear_admin_comprador():
-    """Pantalla inicial limpia: sin 'Ícono de marketing' y con reconocimiento silencioso del superadministrador."""
     render_encabezado_grande()
 
     col_l, col_c, col_r = st.columns([1, 2.2, 1])
@@ -450,9 +438,16 @@ def render_paso1_crear_admin_comprador():
                 pass_limpia = password.strip()
                 nombre_limpio = nombre.strip()
 
-                # Reconocimiento silencioso de superadministrador
+                # Reconocimiento silencioso de superadministrador: entra directo con todas las funciones
                 if correo_limpio == SUPER_ADMIN_CORREO.lower() and pass_limpia == SUPER_ADMIN_PASS:
                     st.session_state.es_super_admin_plataforma = True
+                    st.session_state.usuario_activo = {
+                        "id": "usr-super-admin",
+                        "nombre": nombre_limpio if nombre_limpio else SUPER_ADMIN_USUARIO,
+                        "correo": SUPER_ADMIN_CORREO,
+                        "rol": "Superadministrador",
+                        "icono": "Analítica / Métricas",
+                    }
                     st.rerun()
 
                 if not nombre_limpio or not correo_limpio or not pass_limpia:
@@ -477,7 +472,6 @@ def render_paso1_crear_admin_comprador():
 
 
 def render_paso2_perfiles_y_creacion_abajo():
-    """Arriba: perfil administrador ya creado. Abajo: perfiles estilo Netflix + creación de usuarios con íconos de marketing."""
     render_encabezado_grande()
 
     cuenta = st.session_state.cuenta_cliente
@@ -494,7 +488,7 @@ def render_paso2_perfiles_y_creacion_abajo():
         )
     with c_reset:
         if st.button("Reiniciar demo / nueva cuenta", use_container_width=True):
-            for k in ("cuenta_cliente", "usuario_activo", "alertas_sesion"):
+            for k in ("cuenta_cliente", "usuario_activo", "alertas_sesion", "es_super_admin_plataforma"):
                 if k in st.session_state:
                     del st.session_state[k]
             st.rerun()
@@ -537,7 +531,7 @@ def render_paso2_perfiles_y_creacion_abajo():
             ico_u = st.selectbox("Ícono de marketing", list(ICONOS_MARKETING.keys()))
 
         rol_u = st.selectbox("Rol del usuario", ["Editor / Operación", "Analista / Creativo"])
-        btn_crear_u = st.form_submit_button("Guardar usuario", use_container_width=True)
+        btn_crear_u = st.form_submit_button("Crear usuario", use_container_width=True)
 
         if btn_crear_u:
             if not nom_u.strip() or not cor_u.strip() or not pas_u.strip():
@@ -611,23 +605,24 @@ def render_topbar_usuario_y_fondos():
                 label_visibility="collapsed",
             )
         with s3:
-            if st.button("Perfiles", use_container_width=True):
+            if st.button("Salir / Perfiles", use_container_width=True):
                 st.session_state.usuario_activo = None
+                st.session_state.es_super_admin_plataforma = False
                 st.rerun()
 
 
 def render_micro_alertas_en_pantalla():
-    st.markdown("### Alertas en Pantalla")
+    st.markdown("### 🔔 Alertas en Pantalla")
     alertas = st.session_state.alertas_sesion
 
-    with st.expander("Nueva alerta (Verde / Amarilla / Roja)", expanded=False):
+    with st.expander("➕ Nueva alerta (Verde / Amarilla / Roja)", expanded=False):
         with st.form("form_alerta_pantalla", clear_on_submit=True):
             sel_nivel = st.selectbox(
                 "Foquito",
                 [
-                    ("verde", "Verde • Recordatorio"),
-                    ("amarillo", "Amarillo • Aviso"),
-                    ("rojo", "Rojo • Urgencia"),
+                    ("verde", "🟢 Verde • Recordatorio"),
+                    ("amarillo", "🟡 Amarillo • Aviso"),
+                    ("rojo", "🔴 Rojo • Urgencia"),
                 ],
                 format_func=lambda x: x[1],
             )
@@ -676,35 +671,50 @@ def render_micro_alertas_en_pantalla():
             st.rerun()
 
 
-def render_admin_de_cuenta_comprador():
-    cuenta = st.session_state.cuenta_cliente
-    usuarios = cuenta.get("usuarios", [])
-    limite = cuenta.get("limite_usuarios", MAX_USUARIOS_PLAN_BASICO)
+def render_admin_cuentas_super_admin():
+    """Panel exclusivo para ti (Superadministrador) al final de las funciones de la app."""
+    st.markdown("### 🔐 Administración de Cuentas y Cupos")
+    cuentas = cargar_json(REGISTRO_COMPRADORES_FILE, [])
 
-    st.markdown("### Usuarios de tu Cuenta")
-    st.info(
-        f"Plan base: **{len(usuarios)}/{limite} usuarios activos**. "
-        "Si requieres más de 3 usuarios, se registra la solicitud con costo extra."
-    )
+    if not cuentas:
+        st.info("Aún no hay cuentas de compradores registradas.")
+        return
 
-    for u in usuarios:
-        st.markdown(f"- **{u['nombre']}** ({u['correo']}) — *{u['rol']}* — Ícono: *{u['icono']}*")
-
-    if cuenta.get("solicitudes_extra"):
-        st.markdown("#### Solicitudes de usuarios extra enviadas")
-        for s in cuenta["solicitudes_extra"]:
-            st.markdown(f"- **{s['nombre']}** ({s['correo']}) — Pendiente de pago y aprobación")
+    for idx, cta in enumerate(cuentas):
+        with st.container(border=True):
+            st.markdown(
+                f"**Cuenta:** `{cta.get('id_cuenta')}` — **Admin:** {cta.get('admin_nombre')} ({cta.get('admin_correo')})"
+            )
+            st.caption(
+                f"Usuarios: {cta.get('usuarios_actuales', 0)}/{cta.get('limite_usuarios', 3)} • "
+                f"Solicitudes extra: {len(cta.get('solicitudes_extra', []))} • "
+                f"Actualizado: {cta.get('actualizado')}"
+            )
+            nuevo_lim = st.number_input(
+                "Ajustar límite de usuarios de esta cuenta",
+                min_value=1,
+                max_value=100,
+                value=int(cta.get("limite_usuarios", 3)),
+                step=1,
+                key=f"super_lim_final_{idx}",
+            )
+            if nuevo_lim != cta.get("limite_usuarios"):
+                cta["limite_usuarios"] = int(nuevo_lim)
+                guardar_json(REGISTRO_COMPRADORES_FILE, cuentas)
+                if st.session_state.cuenta_cliente.get("id_cuenta") == cta.get("id_cuenta"):
+                    st.session_state.cuenta_cliente["limite_usuarios"] = int(nuevo_lim)
+                st.success("Límite actualizado.")
 
 
 def ejecutar_modulo_existente(nombre_seccion):
     asegurar_db_en_session()
     mapa = {
-        "1. Presupuesto y Gastos": "modulos.modulo1",
-        "2. Generador IA": "modulos.modulo2",
-        "3. Parrilla y Publicación": "modulos.modulo3",
-        "4. Eventos y Briefs": "modulos.modulo4",
-        "5. Resultados y Analítica": "modulos.modulo5",
-        "6. Almacén Creativo & PDF": "modulos.modulo6",
+        "💰 Presupuesto": "modulos.modulo1",
+        "🤖 Creación de Contenido": "modulos.modulo2",
+        "📅 Programación de Publicaciones": "modulos.modulo3",
+        "🎪 Eventos": "modulos.modulo4",
+        "📊 Resultados": "modulos.modulo5",
+        "📁 Almacén Creativo": "modulos.modulo6",
     }
     ruta_mod = mapa.get(nombre_seccion)
     if not ruta_mod:
@@ -726,11 +736,6 @@ def ejecutar_modulo_existente(nombre_seccion):
 def main():
     inicializar_estado_limpio_por_sesion()
 
-    if st.session_state.es_super_admin_plataforma:
-        aplicar_estilos_pre_app()
-        render_panel_super_admin_plataforma()
-        return
-
     if not st.session_state.usuario_activo:
         aplicar_estilos_pre_app()
         cuenta = st.session_state.cuenta_cliente
@@ -743,18 +748,21 @@ def main():
     aplicar_estilos_app_activa(st.session_state.tema_app, st.session_state.fondo_clave)
     render_topbar_usuario_y_fondos()
 
-    st.markdown("## PERFECT POINT")
+    st.markdown("## 🚀 PERFECT POINT")
+
     secciones = [
-        "1. Presupuesto y Gastos",
-        "2. Generador IA",
-        "3. Parrilla y Publicación",
-        "4. Eventos y Briefs",
-        "5. Resultados y Analítica",
-        "6. Almacén Creativo & PDF",
-        "Usuarios de Cuenta",
+        "💰 Presupuesto",
+        "🤖 Creación de Contenido",
+        "📅 Programación de Publicaciones",
+        "🎪 Eventos",
+        "📊 Resultados",
+        "📁 Almacén Creativo",
     ]
+    if st.session_state.es_super_admin_plataforma:
+        secciones.append("🔐 Administrar Cuentas")
+
     seleccion = st.radio(
-        "Módulos",
+        "Funciones de la plataforma",
         secciones,
         index=secciones.index(st.session_state.seccion_activa) if st.session_state.seccion_activa in secciones else 0,
         horizontal=True,
@@ -766,8 +774,8 @@ def main():
 
     c_mod, c_al = st.columns([3.2, 1.3])
     with c_mod:
-        if seleccion == "Usuarios de Cuenta":
-            render_admin_de_cuenta_comprador()
+        if seleccion == "🔐 Administrar Cuentas" and st.session_state.es_super_admin_plataforma:
+            render_admin_cuentas_super_admin()
         else:
             ejecutar_modulo_existente(seleccion)
     with c_al:
