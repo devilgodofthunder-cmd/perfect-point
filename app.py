@@ -5,6 +5,11 @@ import urllib.parse
 from datetime import datetime
 import streamlit as st
 import streamlit.components.v1 as components
+from admin_cuentas import render_seccion_admin_cuentas
+from equipo_permisos import render_seccion_equipo_permisos
+from videollamada_equipo import render_sala_videollamada_equipo
+
+
 
 st.set_page_config(
     page_title="PERFECT POINT | Point Grid Media Agency",

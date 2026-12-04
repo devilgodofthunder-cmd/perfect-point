@@ -1,0 +1,176 @@
+from datetime import datetime
+import streamlit as st
+
+
+def render_seccion_equipo_permisos(
+    cargar_json_fn,
+    guardar_cuenta_fn,
+    obtener_cuenta_fn,
+    archivo_cuentas,
+    max_usuarios_basico,
+    super_admin_usuario,
+    super_admin_correo,
+    iconos_marketing,
+    funciones_base,
+    beneficios_disponibles,
+):
+    es_super = st.session_state.es_super_admin_plataforma
+    ocultar_priv = st.session_state.ocultar_info_sensible
+
+    st.markdown("### 👥 Equipo y Permisos de Acceso")
+    if es_super:
+        st.caption(
+            "Como **Superadministrador**, puedes crear **todos los perfiles que quieras** para tu equipo o cuentas, "
+            "asignar qué módulos ve cada uno y compartirles su correo y contraseña para entrar directo desde la portada."
+        )
+    else:
+        st.caption(
+            "Crea los usuarios de tu equipo y marca qué apartados puede ver cada uno. "
+            "Una vez creados, entran directamente desde la portada inicial de **PERFECT POINT** con su correo y contraseña."
+        )
+
+    cuentas = cargar_json_fn(archivo_cuentas, [])
+    if es_super and not any(c.get("id_cuenta") == "cta-super-admin-equipo" for c in cuentas):
+        cta_propia = {
+            "id_cuenta": "cta-super-admin-equipo",
+            "admin_nombre": super_admin_usuario,
+            "admin_correo": super_admin_correo,
+            "usuarios_actuales": 0,
+            "limite_usuarios": None,
+            "usuarios": [],
+            "solicitudes_extra": [],
+            "actualizado": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        }
+        cuentas.insert(0, cta_propia)
+        guardar_cuenta_fn(cta_propia)
+
+    if not cuentas:
+        st.info("No hay cuentas registradas aún.")
+        return
+
+    if es_super:
+        opciones_cta = {f"{c.get('admin_nombre')} ({c.get('id_cuenta')})": c.get("id_cuenta") for c in cuentas}
+        etiqueta_sel = st.selectbox("Selecciona cuenta / equipo a administrar:", list(opciones_cta.keys()))
+        cuenta = obtener_cuenta_fn(opciones_cta[etiqueta_sel])
+    else:
+        cuenta = obtener_cuenta_fn(st.session_state.id_cuenta_activa)
+
+    if not cuenta:
+        st.warning("No se encontró la cuenta activa.")
+        return
+
+    usuarios = cuenta.get("usuarios", [])
+    limite_raw = cuenta.get("limite_usuarios", max_usuarios_basico)
+    es_ilimitado = es_super or (limite_raw is None)
+    if es_ilimitado:
+        st.info(f"Perfiles creados en este equipo: **{len(usuarios)} (Ilimitados para Superadministrador)**")
+    else:
+        st.info(f"Cupo actual de la cuenta: **{len(usuarios)}/{int(limite_raw)} usuarios**")
+
+    st.markdown("#### Perfiles del equipo (Estilo Netflix)")
+    perfiles_cols = st.columns(3)
+    for idx_n, usr_n in enumerate(usuarios):
+        fa_i = iconos_marketing.get(usr_n.get("icono", ""), "fa-user-check")
+        cor_vis = "••••••@••••••" if ocultar_priv else usr_n.get("correo", "")
+        with perfiles_cols[idx_n % 3]:
+            st.markdown(
+                f"""<div class="pp-netflix-card">
+<div style="display:flex; align-items:center; gap:12px;">
+<div class="pp-netflix-avatar"><i class="fa-solid {fa_i}"></i></div>
+<div>
+<div style="font-weight:800; font-size:0.96rem;">{usr_n.get("nombre", "Usuario")}</div>
+<div style="font-size:0.78rem; opacity:0.8;">{usr_n.get("rol", "Miembro de Equipo")}</div>
+<div style="font-size:0.74rem; opacity:0.65;">{cor_vis}</div>
+</div>
+</div>
+</div>""",
+                unsafe_allow_html=True,
+            )
+
+    with st.expander("➕ Crear nuevo usuario y definir sus permisos", expanded=True):
+        with st.form("form_crear_miembro_permisos_mod", clear_on_submit=True):
+            c1, c2 = st.columns(2)
+            with c1:
+                nom_u = st.text_input("Nombre del usuario")
+                cor_u = st.text_input("Correo electrónico de acceso")
+            with c2:
+                pas_u = st.text_input("Contraseña de acceso", type="password")
+                ico_u = st.selectbox("Ícono", list(iconos_marketing.keys()))
+
+            st.markdown("**Selecciona qué pantallas puede ver este usuario:**")
+            perm_cols = st.columns(3)
+            permisos_elegidos = []
+            for idx_p, mod_nombre in enumerate(funciones_base):
+                with perm_cols[idx_p % 3]:
+                    if st.checkbox(mod_nombre, value=True, key=f"mod_new_perm_{idx_p}"):
+                        permisos_elegidos.append(mod_nombre)
+
+            guardar_u = st.form_submit_button("Crear Usuario con estos Permisos", use_container_width=True)
+
+            if guardar_u:
+                c_limpio = cor_u.strip().lower()
+                if not nom_u.strip() or not c_limpio or not pas_u.strip():
+                    st.warning("Completa nombre, correo y contraseña.")
+                elif not permisos_elegidos:
+                    st.warning("Selecciona al menos una pantalla para este usuario.")
+                elif (not es_ilimitado) and len(usuarios) >= int(limite_raw):
+                    cuenta.setdefault("solicitudes_extra", []).append(
+                        {
+                            "nombre": nom_u.strip(),
+                            "correo": cor_u.strip(),
+                            "fecha": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                        }
+                    )
+                    guardar_cuenta_fn(cuenta)
+                    st.error(
+                        f"Alcanzaste el límite de {int(limite_raw)} usuarios del plan. "
+                        "Se notificó la solicitud de cupo adicional al Superadministrador."
+                    )
+                else:
+                    nuevo_u = {
+                        "id": f"usr-{len(usuarios) + 1}-{int(datetime.now().timestamp())}",
+                        "nombre": nom_u.strip(),
+                        "correo": cor_u.strip(),
+                        "password": pas_u.strip(),
+                        "rol": "Miembro de Equipo",
+                        "icono": ico_u,
+                        "permisos": permisos_elegidos,
+                        "beneficios": list(beneficios_disponibles),
+                        "ocultar_sensible": False,
+                        "guia_vista": False,
+                    }
+                    cuenta["usuarios"].append(nuevo_u)
+                    guardar_cuenta_fn(cuenta)
+                    st.success(f"Usuario **{nuevo_u['nombre']}** creado.")
+                    st.rerun()
+
+    st.divider()
+    st.markdown("#### Usuarios activos y edición de permisos")
+    for idx_u, usr in enumerate(usuarios):
+        correo_mostrado = "••••••@••••••" if ocultar_priv else usr.get("correo", "")
+        with st.container(border=True):
+            st.markdown(f"**{usr.get('nombre')}** (`{correo_mostrado}`) — *{usr.get('rol')}*")
+            if usr.get("rol") == "Administrador":
+                st.caption("El Administrador tiene acceso completo a todos los módulos de la cuenta.")
+            else:
+                actuales = usr.get("permisos", list(funciones_base))
+                nuevos_perm = []
+                p_cols = st.columns(3)
+                for idx_m, mod_n in enumerate(funciones_base):
+                    with p_cols[idx_m % 3]:
+                        checked = st.checkbox(
+                            mod_n,
+                            value=(mod_n in actuales),
+                            key=f"mod_edit_perm_{usr['id']}_{idx_m}",
+                        )
+                        if checked:
+                            nuevos_perm.append(mod_n)
+
+                if st.button("💾 Guardar cambios de permisos", key=f"mod_save_perm_{usr['id']}_{idx_u}"):
+                    if not nuevos_perm:
+                        st.warning("Debe tener al menos un apartado activo.")
+                    else:
+                        usr["permisos"] = nuevos_perm
+                        guardar_cuenta_fn(cuenta)
+                        st.success(f"Permisos actualizados para {usr.get('nombre')}.")
+                        st.rerun()
