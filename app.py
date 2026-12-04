@@ -1,278 +1,608 @@
-# app.py
-import re
+import base64
+import json
+import os
+from datetime import datetime
 import streamlit as st
-from storage import (
-    cargar_datos,
-    guardar_datos,
-    autenticar_o_registrar_usuario,
-    verificar_estado_suscripcion,
-    cargar_registro_cuentas,
-    actualizar_suscripcion_usuario,
-    obtener_admin_emails,
-)
-from recordatorios import iniciar_motor_recordatorios, render_panel_recordatorios
-from modulos import modulo1, modulo2, modulo3, modulo4, modulo5, modulo6
 
 st.set_page_config(
-    page_title="Plataforma Integral de Marketing",
-    page_icon="🚀",
+    page_title="PERFECT POINT | Point Grid Media Agency",
+    page_icon="🎯",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="collapsed",
 )
 
-# Arrancar motor de alertas en segundo plano (multi-usuario)
-iniciar_motor_recordatorios()
+USUARIOS_FILE = "usuarios_perfect_point.json"
+ALERTAS_FILE = "alertas_perfect_point.json"
+MAX_USUARIOS_PLAN_BASICO = 3
+
+ICONOS_MARKETING = {
+    "Megáfono / Campañas": "fa-bullhorn",
+    "Analítica / Métricas": "fa-chart-line",
+    "Ads / Segmentación": "fa-crosshairs",
+    "Creatividad / IA": "fa-wand-magic-sparkles",
+    "Branding / Marca": "fa-gem",
+    "Redes / Comunidad": "fa-hashtag",
+}
 
 
-def _email_valido(correo: str) -> bool:
-    return bool(re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", str(correo).strip()))
+def img_a_base64(ruta):
+    if os.path.exists(ruta):
+        with open(ruta, "rb") as f:
+            return base64.b64encode(f.read()).decode("utf-8")
+    return None
 
 
-def _asegurar_estructura_marcas(db: dict) -> dict:
-    if not isinstance(db, dict):
-        db = {}
-    if not isinstance(db.get("marcas"), dict) or not db["marcas"]:
-        db["marcas"] = {"Mi Marca": {"grupo": "General", "enlace": ""}}
-    lista = list(db["marcas"].keys())
-    if db.get("marca_activa") not in lista:
-        db["marca_activa"] = lista[0]
-    return db
+def cargar_json(ruta, default):
+    if os.path.exists(ruta):
+        try:
+            with open(ruta, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return default
+    return default
 
 
-def _render_pantalla_acceso():
-    st.markdown("""
-    <style>
-        .login-hero {
-            max-width: 560px;
-            margin: 30px auto 18px auto;
-            background: linear-gradient(135deg, #0F172A 0%, #1E293B 60%, #0F766E 100%);
-            padding: 28px 32px;
-            border-radius: 18px;
-            border: 1px solid #334155;
-            color: #F8FAFC;
-            text-align: center;
-        }
-        .login-hero h1 { margin: 0; font-size: 26px; }
-        .login-hero p { margin: 8px 0 0 0; color: #CBD5E1; font-size: 14px; }
-    </style>
-    <div class="login-hero">
-        <h1>🚀 Plataforma Integral de Marketing</h1>
-        <p>Presupuestos • Generador IA • Parrillas Meta Ads • Eventos • Analítica &amp; Almacén Creativo</p>
-    </div>
-    """, unsafe_allow_html=True)
+def guardar_json(ruta, data):
+    with open(ruta, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
 
-    _, col_centro, _ = st.columns([1, 1.4, 1])
-    with col_centro:
-        with st.container(border=True):
-            st.subheader("🔐 Iniciar Sesión o Activar Demo Gratuita")
-            st.caption(
-                "Ingresa tu usuario y correo electrónico. Si es tu primera vez, "
-                "obtendrás **12 días de prueba gratuita** con acceso completo."
+
+def inicializar_estado():
+    if "tema_app" not in st.session_state:
+        st.session_state.tema_app = "oscuro"  # "oscuro" | "claro"
+    if "fondo_clave" not in st.session_state:
+        st.session_state.fondo_clave = "pp negro.jpg"
+    if "usuario_activo" not in st.session_state:
+        st.session_state.usuario_activo = None
+    if "seccion_activa" not in st.session_state:
+        st.session_state.seccion_activa = "1. Presupuesto y Gastos"
+
+    datos_u = cargar_json(
+        USUARIOS_FILE,
+        {
+            "admin_email": "contacto@pointgridmx.com",
+            "limite_usuarios": MAX_USUARIOS_PLAN_BASICO,
+            "usuarios": [
+                {
+                    "id": "u-1",
+                    "nombre": "Luis González",
+                    "correo": "contacto@pointgridmx.com",
+                    "rol": "Administrador",
+                    "icono": "Analítica / Métricas",
+                }
+            ],
+            "solicitudes_extra": [],
+        },
+    )
+    st.session_state.datos_usuarios = datos_u
+
+    alertas_default = [
+        {
+            "id": "a-1",
+            "nivel": "rojo",
+            "categoria": "Urgencia",
+            "titulo": "Revisión de pauta activa",
+            "mensaje": "Verifica rendimiento de campañas y presupuesto diario antes del cierre.",
+            "fecha": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "activa": True,
+        },
+        {
+            "id": "a-2",
+            "nivel": "amarillo",
+            "categoria": "Aviso",
+            "titulo": "Aprobación de parrilla semanal",
+            "mensaje": "Pendiente validar piezas creativas y copys programados.",
+            "fecha": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "activa": True,
+        },
+        {
+            "id": "a-3",
+            "nivel": "verde",
+            "categoria": "Recordatorio",
+            "titulo": "Respaldo de reportes y briefs",
+            "mensaje": "Actualiza métricas y archivos en el almacén creativo.",
+            "fecha": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "activa": True,
+        },
+    ]
+    st.session_state.alertas = cargar_json(ALERTAS_FILE, alertas_default)
+
+
+def aplicar_estilos(tema, fondo_archivo):
+    es_claro = tema == "claro"
+    bg_base = "#f4f7f6" if es_claro else "#060808"
+    bg_card = "rgba(255, 255, 255, 0.88)" if es_claro else "rgba(13, 18, 17, 0.88)"
+    texto_principal = "#0b1110" if es_claro else "#f3f7f6"
+    texto_suave = "#475569" if es_claro else "#9fb0ac"
+    borde_suave = "rgba(15, 23, 42, 0.14)" if es_claro else "rgba(0, 255, 204, 0.22)"
+    acento = "#00b894" if es_claro else "#00ffcc"
+
+    b64_fondo = img_a_base64(fondo_archivo)
+    fondo_css = (
+        f"background-image: url('data:image/jpeg;base64,{b64_fondo}'); background-size: 320px; background-repeat: repeat;"
+        if b64_fondo
+        else "background: none;"
+    )
+
+    st.markdown(
+        f"""
+        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+        <style>
+            [data-testid="stSidebar"] {{ display: none; }}
+
+            .stApp {{
+                background-color: {bg_base};
+                color: {texto_principal};
+            }}
+
+            /* Capa de fondo personalizado al 25% de opacidad */
+            .pp-bg-layer {{
+                position: fixed;
+                inset: 0;
+                {fondo_css}
+                opacity: 0.25;
+                pointer-events: none;
+                z-index: 0;
+            }}
+
+            .block-container {{
+                position: relative;
+                z-index: 1;
+                padding-top: 1.2rem;
+                padding-bottom: 2.5rem;
+            }}
+
+            .pp-hero-blur {{
+                backdrop-filter: blur(10px);
+                background: {bg_card};
+                border: 1px solid {borde_suave};
+                border-radius: 18px;
+                padding: 18px 22px;
+                margin-bottom: 14px;
+            }}
+
+            .pp-title-brand {{
+                font-size: 1.65rem;
+                font-weight: 900;
+                letter-spacing: 1.5px;
+                color: {texto_principal};
+                margin: 0;
+            }}
+
+            .pp-title-brand span {{
+                color: {acento};
+            }}
+
+            .pp-sub-brand {{
+                font-size: 0.85rem;
+                text-transform: uppercase;
+                letter-spacing: 2px;
+                color: {acento};
+                font-weight: 700;
+                margin-top: 2px;
+            }}
+
+            .pp-user-pill {{
+                display: inline-flex;
+                align-items: center;
+                gap: 10px;
+                padding: 8px 14px;
+                border-radius: 999px;
+                background: {bg_card};
+                border: 1px solid {acento};
+                color: {texto_principal};
+                font-weight: 700;
+                font-size: 0.88rem;
+            }}
+
+            .pp-user-pill i {{
+                color: {acento};
+            }}
+
+            /* Micro-pantallas de alerta con foquito luminoso */
+            .pp-alerta-card {{
+                background: {bg_card};
+                border: 1px solid {borde_suave};
+                border-radius: 14px;
+                padding: 12px 14px;
+                margin-bottom: 10px;
+                backdrop-filter: blur(8px);
+            }}
+
+            .pp-alerta-header {{
+                display: flex;
+                align-items: center;
+                gap: 9px;
+                font-weight: 800;
+                font-size: 0.92rem;
+                color: {texto_principal};
+            }}
+
+            .pp-foco {{
+                width: 12px;
+                height: 12px;
+                border-radius: 50%;
+                display: inline-block;
+                flex-shrink: 0;
+            }}
+
+            .pp-foco-verde {{
+                background: #22c55e;
+                box-shadow: 0 0 10px #22c55e, 0 0 18px rgba(34, 197, 94, 0.7);
+            }}
+
+            .pp-foco-amarillo {{
+                background: #eab308;
+                box-shadow: 0 0 10px #eab308, 0 0 18px rgba(234, 179, 8, 0.7);
+            }}
+
+            .pp-foco-rojo {{
+                background: #ef4444;
+                box-shadow: 0 0 10px #ef4444, 0 0 18px rgba(239, 68, 68, 0.75);
+            }}
+
+            .pp-alerta-msg {{
+                font-size: 0.84rem;
+                color: {texto_suave};
+                margin: 5px 0 4px 21px;
+            }}
+
+            .pp-alerta-meta {{
+                font-size: 0.73rem;
+                color: {texto_suave};
+                margin-left: 21px;
+            }}
+        </style>
+        <div class="pp-bg-layer"></div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_cabecera_y_controles():
+    col_izq, col_der = st.columns([3, 2])
+    with col_izq:
+        u = st.session_state.usuario_activo
+        if u:
+            icono_fa = ICONOS_MARKETING.get(u.get("icono", ""), "fa-user-check")
+            st.markdown(
+                f"""
+                <div class="pp-user-pill">
+                    <i class="fa-solid {icono_fa}"></i>
+                    <span>{u["nombre"]}</span>
+                    <span style="opacity:0.7; font-size:0.78rem;">({u["rol"]})</span>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+        else:
+            st.markdown(
+                """
+                <div class="pp-user-pill">
+                    <i class="fa-solid fa-users"></i>
+                    <span>Selecciona o crea un perfil</span>
+                </div>
+                """,
+                unsafe_allow_html=True,
             )
 
-            with st.form("form_login_saas"):
-                nombre_in = st.text_input("Nombre de Usuario o Agencia:", placeholder="Ej. Luis González / Point Grid")
-                email_in = st.text_input("Correo Electrónico:", placeholder="tucorreo@empresa.com")
-                submit_btn = st.form_submit_button("Ingresar a la Plataforma", type="primary", use_container_width=True)
-
-                if submit_btn:
-                    if not nombre_in.strip():
-                        st.error("Por favor escribe tu nombre de usuario.")
-                    elif not _email_valido(email_in):
-                        st.error("Ingresa un correo electrónico válido.")
-                    else:
-                        estado = autenticar_o_registrar_usuario(nombre_in.strip(), email_in.strip())
-                        info = estado["info"]
-                        st.session_state["auth_user_id"] = info["user_id"]
-                        st.session_state["auth_user_key"] = info["email"]
-                        st.session_state["auth_user_name"] = info["nombre"]
-                        st.session_state["auth_user_email"] = info["email"]
-                        if "db" in st.session_state:
-                            del st.session_state["db"]
-                        st.rerun()
-
-
-def _render_pantalla_bloqueo(estado_sub: dict):
-    info = estado_sub.get("info", {})
-    _, col_c, _ = st.columns([1, 1.6, 1])
-    with col_c:
-        with st.container(border=True):
-            st.error("🔒 Tu periodo de prueba gratuita (Demo) o suscripción ha finalizado.")
-            st.markdown(f"""
-            Hola **{info.get('nombre', 'Usuario')}** (`{info.get('email', '')}`):
-
-            Tu tiempo de prueba gratuita ha concluido y el acceso a los módulos se encuentra pausado temporalmente hasta confirmar la activación de tu plan.
-
-            ### 💳 ¿Cómo reactivar tu cuenta inmediatamente?
-1. Realiza el pago de tu suscripción mensual o anual.
-2. Envía tu comprobante junto con tu correo registrado (**`{info.get('email', '')}`**) por WhatsApp o correo electrónico.
-3. En cuanto se confirme el cobro, tu acceso quedará habilitado con toda tu información intacta.
-            """)
-
-            c1, c2 = st.columns(2)
-            c1.link_button("📲 Enviar Comprobante por WhatsApp", "https://wa.me/525667462837", use_container_width=True)
-            if c2.button("🔄 Ya pagué, verificar acceso", type="primary", use_container_width=True):
-                st.rerun()
-
-            st.markdown("---")
-            if st.button("🚪 Cerrar sesión / Cambiar cuenta", use_container_width=True):
-                for k in ["auth_user_id", "auth_user_key", "auth_user_name", "auth_user_email", "db"]:
-                    st.session_state.pop(k, None)
-                st.rerun()
+    with col_der:
+        c1, c2, c3 = st.columns([1.2, 1.4, 1])
+        with c1:
+            modo = st.selectbox(
+                "Tema",
+                ["oscuro", "claro"],
+                index=0 if st.session_state.tema_app == "oscuro" else 1,
+                label_visibility="collapsed",
+            )
+            st.session_state.tema_app = modo
+        with c2:
+            fondos_disp = ["pp negro.jpg", "pp blanco.jpg", "pp verde.jpg"]
+            idx_f = fondos_disp.index(st.session_state.fondo_clave) if st.session_state.fondo_clave in fondos_disp else 0
+            st.session_state.fondo_clave = st.selectbox(
+                "Fondo",
+                fondos_disp,
+                index=idx_f,
+                label_visibility="collapsed",
+            )
+        with c3:
+            if st.session_state.usuario_activo:
+                if st.button("Perfiles", use_container_width=True):
+                    st.session_state.usuario_activo = None
+                    st.rerun()
 
 
-# -----------------------------------------------------------------------------
-# CONTROL DE ACCESO Y SESIÓN
-# -----------------------------------------------------------------------------
-if "auth_user_id" not in st.session_state:
-    _render_pantalla_acceso()
-    st.stop()
+def render_logo_principal():
+    logo_b64 = img_a_base64("LOGO Y TARJETAS POINT GRID (1).png")
+    col_l, col_t = st.columns([1, 4])
+    with col_l:
+        if logo_b64:
+            # Si el PNG aún tiene fondo blanco sólido, blend screen/multiply ayuda según el tema
+            blend = "mix-blend-mode: multiply;" if st.session_state.tema_app == "claro" else "border-radius: 12px;"
+            st.markdown(
+                f'<img src="data:image/png;base64,{logo_b64}" style="width:76px; height:76px; object-fit:contain; {blend}" alt="Perfect Point Logo">',
+                unsafe_allow_html=True,
+            )
+    with col_t:
+        st.markdown(
+            """
+            <div class="pp-hero-blur">
+                <p class="pp-title-brand">POINT GRID <span>MEDIA AGENCY</span></p>
+                <p class="pp-sub-brand">PERFECT POINT</p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
-uid_actual = st.session_state["auth_user_id"]
-estado_suscripcion = verificar_estado_suscripcion(uid_actual)
-if not estado_suscripcion["acceso_permitido"]:
-    _render_pantalla_bloqueo(estado_suscripcion)
-    st.stop()
 
-# Cargar base de datos aislada del usuario autenticado
-if "db" not in st.session_state:
-    st.session_state.db = cargar_datos(uid_actual)
+def render_pantalla_usuarios_netflix():
+    render_logo_principal()
+    datos = st.session_state.datos_usuarios
+    usuarios = datos["usuarios"]
+    limite = datos["limite_usuarios"]
 
-st.session_state.db = _asegurar_estructura_marcas(st.session_state.db)
-db = st.session_state.db
-info_usuario = estado_suscripcion["info"]
-es_admin = info_usuario.get("email", "").lower() in obtener_admin_emails() or info_usuario.get("plan") == "admin"
-
-# Compatibilidad si viene de un respaldo o enlace directo de evento
-try:
-    q_params = st.query_params
-    if "evento_req" in q_params:
-        modulo4.render_portal_externo()
-        st.stop()
-except Exception:
-    pass
-
-# =============================================================================
-# BARRA LATERAL: PERFIL, PLAN, ALERTAS, MARCAS Y NAVEGACIÓN
-# =============================================================================
-with st.sidebar:
-    st.title("🚀 Marketing Hub")
-    st.caption(f"👤 **{info_usuario.get('nombre', '')}**\n📧 `{info_usuario.get('email', '')}`")
-
-    if es_admin:
-        st.success("👑 Cuenta Administradora")
-    elif info_usuario.get("plan") == "demo":
-        dias_r = estado_suscripcion["dias_restantes"]
-        st.warning(f"⏳ **Modo Demo:** Te quedan **{dias_r} día(s)** de prueba.")
-    else:
-        dias_r = estado_suscripcion["dias_restantes"]
-        st.info(f"✅ **Plan Activo:** {dias_r} día(s) vigentes.")
-
-    if st.button("🚪 Cerrar Sesión", use_container_width=True):
-        for k in ["auth_user_id", "auth_user_key", "auth_user_name", "auth_user_email", "db"]:
-            st.session_state.pop(k, None)
-        st.rerun()
-
-    st.markdown("---")
-
-    # Panel de Recordatorios y Alertas por correo aislado por usuario
-    render_panel_recordatorios(db)
-
-    st.markdown("---")
-
-    # Selector de Marca Activa
-    st.markdown("### 🏢 Marca Activa")
-    lista_marcas = list(db["marcas"].keys())
-    marca_actual = db.get("marca_activa", lista_marcas[0])
-    if marca_actual not in lista_marcas:
-        marca_actual = lista_marcas[0]
-        db["marca_activa"] = marca_actual
-
-    marca_sel = st.selectbox(
-        "Trabajando con:",
-        lista_marcas,
-        index=lista_marcas.index(marca_actual),
-        label_visibility="collapsed"
+    st.markdown("### ¿Quién está trabajando hoy?")
+    st.caption(
+        f"Plan base: hasta **{limite} usuarios** ({len(usuarios)}/{limite} ocupados). "
+        "Para sumar más usuarios, se registra la solicitud y el administrador lo habilita tras confirmar el pago."
     )
-    if marca_sel != db.get("marca_activa"):
-        db["marca_activa"] = marca_sel
-        guardar_datos(db, user_id=uid_actual)
-        st.rerun()
 
-    with st.expander("➕ Agregar o Gestionar Marcas"):
-        nueva_m = st.text_input("Nombre de la nueva marca:", placeholder="Ej. Punto Verde MX")
-        nuevo_g = st.text_input("Giro / Grupo:", placeholder="Ej. Automotriz / Restaurante")
-        if st.button("Agregar Marca", use_container_width=True):
-            if nueva_m.strip() and nueva_m.strip() not in db["marcas"]:
-                db["marcas"][nueva_m.strip()] = {"grupo": nuevo_g.strip() or "General", "enlace": ""}
-                db["marca_activa"] = nueva_m.strip()
-                guardar_datos(db, user_id=uid_actual)
+    # Tarjetas de perfiles estilo Netflix
+    if usuarios:
+        cols = st.columns(min(len(usuarios), 3))
+        for i, usr in enumerate(usuarios):
+            with cols[i % 3]:
+                icono_fa = ICONOS_MARKETING.get(usr.get("icono", ""), "fa-user")
+                st.markdown(
+                    f"""
+                    <div class="pp-hero-blur" style="text-align:center;">
+                        <div style="font-size:2rem; color:#00ffcc; margin-bottom:6px;">
+                            <i class="fa-solid {icono_fa}"></i>
+                        </div>
+                        <div style="font-weight:800; font-size:1.05rem;">{usr["nombre"]}</div>
+                        <div style="font-size:0.8rem; opacity:0.75;">{usr["correo"]}</div>
+                        <div style="font-size:0.75rem; color:#00ffcc; margin-top:4px;">{usr["rol"]}</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+                if st.button(f"Entrar como {usr['nombre']}", key=f"entrar_{usr['id']}", use_container_width=True):
+                    st.session_state.usuario_activo = usr
+                    st.rerun()
+
+    st.divider()
+    st.markdown("#### Crear nuevo perfil de usuario")
+
+    with st.form("form_nuevo_perfil", clear_on_submit=True):
+        c1, c2 = st.columns(2)
+        with c1:
+            nombre = st.text_input("Nombre del usuario")
+            correo = st.text_input("Correo electrónico")
+        with c2:
+            contrasena = st.text_input("Contraseña", type="password")
+            icono_sel = st.selectbox("Ícono de marketing", list(ICONOS_MARKETING.keys()))
+
+        rol_sel = st.selectbox("Rol", ["Editor / Operación", "Analista / Creativo", "Administrador"])
+        submitted = st.form_submit_button("Guardar perfil")
+
+        if submitted:
+            if not nombre.strip() or not correo.strip() or not contrasena.strip():
+                st.warning("Completa nombre, correo y contraseña.")
+            elif len(usuarios) >= limite:
+                datos["solicitudes_extra"].append(
+                    {
+                        "nombre": nombre.strip(),
+                        "correo": correo.strip(),
+                        "rol": rol_sel,
+                        "icono": icono_sel,
+                        "fecha": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                        "estado": "Pendiente de pago / aprobación admin",
+                    }
+                )
+                guardar_json(USUARIOS_FILE, datos)
+                st.error(
+                    f"Ya alcanzaste el límite de {limite} usuarios del plan básico. "
+                    "Se envió la notificación al administrador para agregar este usuario con costo extra una vez confirmado el pago."
+                )
+            else:
+                nuevo_usr = {
+                    "id": f"u-{len(usuarios) + 1}-{int(datetime.now().timestamp())}",
+                    "nombre": nombre.strip(),
+                    "correo": correo.strip(),
+                    "rol": rol_sel,
+                    "icono": icono_sel,
+                }
+                datos["usuarios"].append(nuevo_usr)
+                guardar_json(USUARIOS_FILE, datos)
+                st.session_state.usuario_activo = nuevo_usr
+                st.success(f"Perfil '{nuevo_usr['nombre']}' creado.")
                 st.rerun()
 
-        if len(lista_marcas) > 1:
-            m_borrar = st.selectbox("Eliminar marca:", ["Seleccionar..."] + lista_marcas)
-            if m_borrar != "Seleccionar..." and st.button("🗑️ Eliminar Marca Seleccionada", use_container_width=True):
-                del db["marcas"][m_borrar]
-                db["marca_activa"] = list(db["marcas"].keys())[0]
-                guardar_datos(db, user_id=uid_actual)
-                st.rerun()
 
-    st.markdown("---")
+def render_micro_alertas():
+    st.markdown("### Centro de Alertas")
+    alertas = st.session_state.alertas
 
-    # Menú Principal de Módulos
-    opciones_menu = [
-        "1️⃣ Presupuesto y Gastos",
-        "2️⃣ Generador de Contenido IA",
-        "3️⃣ Parrilla y Publicación",
-        "4️⃣ Eventos y Briefs",
-        "5️⃣ Resultados y Analítica",
-        "6️⃣ Almacén Creativo & PDF"
-    ]
-    if es_admin:
-        opciones_menu.append("👑 Admin Suscripciones")
+    with st.expander("Nueva micro-alerta en pantalla", expanded=False):
+        with st.form("form_nueva_alerta", clear_on_submit=True):
+            tipo_alerta = st.selectbox(
+                "Tipo y foquito",
+                [
+                    ("verde", "Recordatorio (Foco Verde)"),
+                    ("amarillo", "Aviso (Foco Amarillo)"),
+                    ("rojo", "Urgencia (Foco Rojo)"),
+                ],
+                format_func=lambda x: x[1],
+            )
+            titulo_a = st.text_input("Título corto")
+            msg_a = st.text_area("Detalle de la alerta", height=70)
+            if st.form_submit_button("Mostrar alerta"):
+                if titulo_a.strip() and msg_a.strip():
+                    nivel = tipo_alerta[0]
+                    etiqueta = {"verde": "Recordatorio", "amarillo": "Aviso", "rojo": "Urgencia"}[nivel]
+                    alertas.insert(
+                        0,
+                        {
+                            "id": f"a-{int(datetime.now().timestamp() * 1000)}",
+                            "nivel": nivel,
+                            "categoria": etiqueta,
+                            "titulo": titulo_a.strip(),
+                            "mensaje": msg_a.strip(),
+                            "fecha": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                            "activa": True,
+                        },
+                    )
+                    guardar_json(ALERTAS_FILE, alertas)
+                    st.rerun()
 
-    modulo_sel = st.radio("Módulos de Trabajo:", opciones_menu)
+    activas = [a for a in alertas if a.get("activa", True)]
+    if not activas:
+        st.info("Sin alertas activas en este momento.")
+        return
 
-# =============================================================================
-# RENDERIZADO DEL MÓDULO SELECCIONADO
-# =============================================================================
-if modulo_sel.startswith("1️⃣"):
-    modulo1.render()
-elif modulo_sel.startswith("2️⃣"):
-    modulo2.render()
-elif modulo_sel.startswith("3️⃣"):
-    modulo3.render()
-elif modulo_sel.startswith("4️⃣"):
-    modulo4.render()
-elif modulo_sel.startswith("5️⃣"):
-    modulo5.render()
-elif modulo_sel.startswith("6️⃣"):
-    modulo6.render()
-elif modulo_sel.startswith("👑") and es_admin:
-    st.subheader("👑 Panel de Control de Usuarios, Demos y Pagos")
-    st.caption("Administra quién tiene acceso activo, extiende periodos demo o activa suscripciones tras confirmar el pago.")
+    for idx, alerta in enumerate(activas):
+        nivel = alerta.get("nivel", "verde")
+        st.markdown(
+            f"""
+            <div class="pp-alerta-card">
+                <div class="pp-alerta-header">
+                    <span class="pp-foco pp-foco-{nivel}"></span>
+                    <span>{alerta["categoria"]}: {alerta["titulo"]}</span>
+                </div>
+                <div class="pp-alerta-msg">{alerta["mensaje"]}</div>
+                <div class="pp-alerta-meta">{alerta["fecha"]}</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        if st.button("Marcar atendida", key=f"atender_{alerta['id']}_{idx}"):
+            alerta["activa"] = False
+            guardar_json(ALERTAS_FILE, alertas)
+            st.rerun()
 
-    reg = cargar_registro_cuentas()
-    usuarios_dict = reg.get("usuarios", {})
 
-    if not usuarios_dict:
-        st.info("Aún no hay otros usuarios registrados.")
+def render_panel_admin_usuarios():
+    st.markdown("### Administración de Usuarios y Cupos")
+    datos = st.session_state.datos_usuarios
+
+    c1, c2 = st.columns(2)
+    with c1:
+        st.metric("Usuarios activos", len(datos["usuarios"]))
+    with c2:
+        nuevo_limite = st.number_input(
+            "Cupo máximo de usuarios (Plan base = 3)",
+            min_value=1,
+            max_value=50,
+            value=int(datos["limite_usuarios"]),
+            step=1,
+        )
+        if nuevo_limite != datos["limite_usuarios"]:
+            datos["limite_usuarios"] = int(nuevo_limite)
+            guardar_json(USUARIOS_FILE, datos)
+            st.success("Cupo actualizado.")
+
+    st.markdown("#### Solicitudes de usuarios extra pendientes")
+    pendientes = datos.get("solicitudes_extra", [])
+    if not pendientes:
+        st.caption("No hay solicitudes pendientes de usuarios adicionales.")
     else:
-        for uid_item, u_data in usuarios_dict.items():
-            est_u = verificar_estado_suscripcion(uid_item)
-            with st.container(border=True):
-                c1, c2, c3, c4 = st.columns([2.2, 1.3, 1.3, 1.5])
-                c1.markdown(f"**{u_data.get('nombre', 'Sin nombre')}**\n`{u_data.get('email', '')}`")
-                c2.caption(f"Plan: **{u_data.get('plan', 'demo').upper()}**\nEstatus: **{est_u['motivo']}**")
-                c3.caption(f"Días restantes: **{est_u['dias_restantes']}**\nVence: `{str(u_data.get('expira_el', ''))[:10]}`")
+        for i, sol in enumerate(list(pendientes)):
+            st.markdown(
+                f"**{sol['nombre']}** ({sol['correo']}) — Rol: *{sol['rol']}* — Ícono: *{sol['icono']}*"
+            )
+            col_a, col_b = st.columns(2)
+            with col_a:
+                if st.button("Confirmar pago y sumar usuario", key=f"aprobar_sol_{i}"):
+                    if len(datos["usuarios"]) >= datos["limite_usuarios"]:
+                        datos["limite_usuarios"] += 1
+                    datos["usuarios"].append(
+                        {
+                            "id": f"u-extra-{int(datetime.now().timestamp())}-{i}",
+                            "nombre": sol["nombre"],
+                            "correo": sol["correo"],
+                            "rol": sol["rol"],
+                            "icono": sol["icono"],
+                        }
+                    )
+                    datos["solicitudes_extra"].pop(i)
+                    guardar_json(USUARIOS_FILE, datos)
+                    st.success("Usuario agregado al equipo.")
+                    st.rerun()
+            with col_b:
+                if st.button("Descartar solicitud", key=f"rechazar_sol_{i}"):
+                    datos["solicitudes_extra"].pop(i)
+                    guardar_json(USUARIOS_FILE, datos)
+                    st.rerun()
 
-                with c4:
-                    if u_data.get("email", "").lower() not in obtener_admin_emails():
-                        b_act, b_sus = st.columns(2)
-                        if b_act.button("✅ +30 días", key=f"act30_{uid_item}", use_container_width=True):
-                            actualizar_suscripcion_usuario(uid_item, "pagado", 30, "activo", "Pago mensual confirmado")
-                            st.success("Activado por 30 días")
-                            st.rerun()
-                        if b_sus.button("⛔ Pausar", key=f"sus_{uid_item}", use_container_width=True):
-                            actualizar_suscripcion_usuario(uid_item, u_data.get("plan", "demo"), 0, "suspendido", "Pausado por admin")
-                            st.rerun()
+
+def cargar_modulo_trabajo(nombre_seccion):
+    mapa = {
+        "1. Presupuesto y Gastos": "modulos.modulo1",
+        "2. Generador IA": "modulos.modulo2",
+        "3. Parrilla y Publicación": "modulos.modulo3",
+        "4. Eventos y Briefs": "modulos.modulo4",
+        "5. Resultados y Analítica": "modulos.modulo5",
+        "6. Almacén Creativo & PDF": "modulos.modulo6",
+    }
+    ruta_mod = mapa.get(nombre_seccion)
+    if not ruta_mod:
+        return
+
+    try:
+        mod = __import__(ruta_mod, fromlist=["*"])
+        for fn_nombre in ("run", "render", "main", "mostrar"):
+            if hasattr(mod, fn_nombre) and callable(getattr(mod, fn_nombre)):
+                getattr(mod, fn_nombre)()
+                return
+        st.info(f"Módulo `{ruta_mod}` cargado. Si usa una función de entrada distinta a `run()`, avísame su nombre para conectarlo directo.")
+    except ModuleNotFoundError:
+        st.warning(f"No se encontró `{ruta_mod}` en la carpeta `modulos/`.")
+    except Exception as exc:
+        st.error(f"Error al ejecutar `{ruta_mod}`: {exc}")
+
+
+def main():
+    inicializar_estado()
+    aplicar_estilos(st.session_state.tema_app, st.session_state.fondo_clave)
+    render_cabecera_y_controles()
+
+    if not st.session_state.usuario_activo:
+        render_pantalla_usuarios_netflix()
+        return
+
+    render_logo_principal()
+
+    # Navegación horizontal superior (sin barra lateral izquierda)
+    secciones = [
+        "1. Presupuesto y Gastos",
+        "2. Generador IA",
+        "3. Parrilla y Publicación",
+        "4. Eventos y Briefs",
+        "5. Resultados y Analítica",
+        "6. Almacén Creativo & PDF",
+        "Usuarios / Admin",
+    ]
+    seleccion = st.radio(
+        "Módulos",
+        secciones,
+        index=secciones.index(st.session_state.seccion_activa) if st.session_state.seccion_activa in secciones else 0,
+        horizontal=True,
+        label_visibility="collapsed",
+    )
+    st.session_state.seccion_activa = seleccion
+
+    st.divider()
+
+    col_main, col_alertas = st.columns([3.2, 1.3])
+    with col_main:
+        if seleccion == "Usuarios / Admin":
+            render_panel_admin_usuarios()
+        else:
+            cargar_modulo_trabajo(seleccion)
+
+    with col_alertas:
+        render_micro_alertas()
+
+
+if __name__ == "__main__":
+    main()
