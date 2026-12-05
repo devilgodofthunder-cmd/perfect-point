@@ -161,7 +161,7 @@ def _obtener_hora_local_actual():
     return datetime.now()
 
 
-def _sincronizar_reloj_navegador():
+def _sincronizar_reloj_y_permiso_notificaciones():
     if "offset_minutos_local" not in st.session_state:
         st.session_state.offset_minutos_local = 360
 
@@ -170,10 +170,30 @@ def _sincronizar_reloj_navegador():
         <script>
         (function() {
             const off = new Date().getTimezoneOffset();
+            const perm = ("Notification" in window) ? Notification.permission : "unsupported";
             const url = new URL(window.parent.location.href);
+            let changed = false;
             if (url.searchParams.get("pp_tz") !== String(off)) {
                 url.searchParams.set("pp_tz", String(off));
+                changed = true;
+            }
+            if (url.searchParams.get("pp_np") !== String(perm)) {
+                url.searchParams.set("pp_np", String(perm));
+                changed = true;
+            }
+            if (changed) {
                 window.parent.history.replaceState({}, "", url.toString());
+            }
+            if ("Notification" in window && Notification.permission === "default") {
+                try {
+                    Notification.requestPermission().then(function(res) {
+                        const u2 = new URL(window.parent.location.href);
+                        if (u2.searchParams.get("pp_np") !== String(res)) {
+                            u2.searchParams.set("pp_np", String(res));
+                            window.parent.history.replaceState({}, "", u2.toString());
+                        }
+                    });
+                } catch (e) {}
             }
         })();
         </script>
@@ -185,6 +205,8 @@ def _sincronizar_reloj_navegador():
             st.session_state.offset_minutos_local = int(st.query_params["pp_tz"])
         except Exception:
             pass
+    if "pp_np" in st.query_params:
+        st.session_state.estado_permiso_notif = str(st.query_params["pp_np"])
 
 
 def _a_formato_12h(dt_obj):
@@ -303,7 +325,7 @@ def alerta_visible_para_usuario(alerta, usuario_actual):
     return True
 
 
-def _reproducir_pulso_y_notificar_js(titulo, cuerpo, nivel, solicitar_permiso=False):
+def _disparar_notificacion_y_pulso_js(titulo, cuerpo, nivel, solicitar_permiso=False):
     safe_title = json.dumps(titulo)
     safe_body = json.dumps(cuerpo)
     safe_nivel = json.dumps(nivel)
@@ -341,12 +363,22 @@ def _reproducir_pulso_y_notificar_js(titulo, cuerpo, nivel, solicitar_permiso=Fa
                 }} catch (e) {{}}
             }}
 
+            function updatePermParam(perm) {{
+                try {{
+                    const u = new URL(window.parent.location.href);
+                    u.searchParams.set("pp_np", String(perm));
+                    window.parent.history.replaceState({{}}, "", u.toString());
+                }} catch (e) {{}}
+            }}
+
             function sendNativeNotif() {{
                 if (!("Notification" in window)) return;
+                updatePermParam(Notification.permission);
                 if (Notification.permission === "granted") {{
                     new Notification(t, {{ body: b, silent: false }});
                 }} else if (forceReq && Notification.permission !== "denied") {{
                     Notification.requestPermission().then(function(perm) {{
+                        updatePermParam(perm);
                         if (perm === "granted") {{
                             new Notification(t, {{ body: b, silent: false }});
                         }}
@@ -403,7 +435,7 @@ def programar_disparo_futuro_en_navegador(alerta):
     )
 
 
-def activar_aviso_en_hora(alerta, clave_unica, solicitar_permiso=False):
+def activar_aviso_en_hora(alerta, clave_unica):
     if "notificaciones_disparadas" not in st.session_state:
         st.session_state.notificaciones_disparadas = []
     if clave_unica in st.session_state.notificaciones_disparadas:
@@ -424,7 +456,7 @@ def activar_aviso_en_hora(alerta, clave_unica, solicitar_permiso=False):
         "alerta_id": alerta.get("id"),
         "hora": _a_formato_12h(ahora_loc),
     }
-    _reproducir_pulso_y_notificar_js(titulo, cuerpo, nv, solicitar_permiso=solicitar_permiso)
+    _disparar_notificacion_y_pulso_js(titulo, cuerpo, nv, solicitar_permiso=False)
 
 
 def _resolver_alerta_por_id(alerta_id, nota_resolucion=""):
@@ -490,7 +522,6 @@ def render_aviso_flotante_lateral_derecho():
         "rojo": ("#ef4444", "rgba(239, 68, 68, 0.25)", "rgba(239, 68, 68, 0.9)"),
     }
     hex_c, bg_c, glow_c = colores_nivel.get(nv, colores_nivel["verde"])
-    alerta_id = aviso.get("alerta_id")
 
     st.markdown(
         f"""
@@ -533,51 +564,16 @@ def render_aviso_flotante_lateral_derecho():
             border-radius: 999px;
             margin-bottom: 6px;
         }}
-        .pp-toast-link-row {{
-            display: flex;
-            gap: 8px;
-            margin-top: 10px;
-        }}
-        .pp-toast-btn-link {{
-            flex: 1;
-            text-align: center;
-            text-decoration: none !important;
-            background: #0b2d29;
-            color: #ffffff !important;
-            border: 1px solid {hex_c};
-            border-radius: 8px;
-            padding: 6px 8px;
-            font-size: 0.78rem;
-            font-weight: 700;
-        }}
         </style>
         <div class="pp-toast-derecha">
             <div class="pp-toast-badge">PERFECT POINT • {nv.upper()} • {aviso.get("hora", "")}</div>
             <div style="font-weight:800; font-size:0.95rem; color:#ffffff;">{aviso.get("titulo", "")}</div>
             <div style="font-size:0.84rem; color:#e2e8f0; margin-top:4px;">{aviso.get("cuerpo", "")}</div>
-            <div class="pp-toast-link-row">
-                <a class="pp-toast-btn-link" href="?pp_accion=abrir_resolver&pp_aid={urllib.parse.quote(str(alerta_id or ''))}" target="_self">✅ Resolver</a>
-                <a class="pp-toast-btn-link" href="?pp_accion=abrir_postergar&pp_aid={urllib.parse.quote(str(alerta_id or ''))}" target="_self">⏱️ Postergar</a>
-            </div>
+            <div style="font-size:0.75rem; color:#94a3b8; margin-top:8px;">Resuélvelo o postérgalo en el panel derecho.</div>
         </div>
         """,
         unsafe_allow_html=True,
     )
-
-
-def procesar_acciones_query_params():
-    accion = st.query_params.get("pp_accion")
-    aid = st.query_params.get("pp_aid")
-    if accion == "abrir_resolver":
-        st.session_state.alerta_resolviendo_id = aid or "__toast__"
-        st.session_state.alerta_postergando_id = None
-        st.query_params.clear()
-        st.rerun()
-    elif accion == "abrir_postergar":
-        st.session_state.alerta_postergando_id = aid or "__toast__"
-        st.session_state.alerta_resolviendo_id = None
-        st.query_params.clear()
-        st.rerun()
 
 
 def inicializar_estado_limpio_por_sesion():
@@ -602,6 +598,7 @@ def inicializar_estado_limpio_por_sesion():
         ("aviso_lateral_activo", None),
         ("alerta_resolviendo_id", None),
         ("alerta_postergando_id", None),
+        ("estado_permiso_notif", "default"),
     ]:
         if clave not in st.session_state:
             st.session_state[clave] = valor_def
@@ -1393,21 +1390,23 @@ def _render_controles_resolver_o_postergar(alerta, idx_sufijo):
         return
 
     if st.session_state.get("alerta_resolviendo_id") == aid:
-        with st.container(border=True):
+        with st.form(key=f"form_res_{aid}_{idx_sufijo}"):
             nota_txt = st.text_input(
                 "¿Cómo se resolvió?",
                 placeholder="Ej. Ya le llamé a Juan",
-                key=f"input_nota_res_{aid}_{idx_sufijo}",
             )
             c1, c2 = st.columns(2, gap="small")
             with c1:
-                if st.button("Confirmar", key=f"btn_conf_res_{aid}_{idx_sufijo}", use_container_width=True):
-                    _resolver_alerta_por_id(aid, nota_resolucion=nota_txt)
-                    st.rerun()
+                conf = st.form_submit_button("Confirmar", use_container_width=True)
             with c2:
-                if st.button("Cancelar", key=f"btn_canc_res_{aid}_{idx_sufijo}", use_container_width=True):
-                    st.session_state.alerta_resolviendo_id = None
-                    st.rerun()
+                canc = st.form_submit_button("Cancelar", use_container_width=True)
+
+            if conf:
+                _resolver_alerta_por_id(aid, nota_resolucion=nota_txt)
+                st.rerun()
+            elif canc:
+                st.session_state.alerta_resolviendo_id = None
+                st.rerun()
 
     if st.session_state.get("alerta_postergando_id") == aid:
         with st.container(border=True):
@@ -1444,16 +1443,25 @@ def render_micro_alertas_en_pantalla():
     integrantes = obtener_integrantes_cuenta(id_cuenta)
     ahora_local = _obtener_hora_local_actual()
 
+    perm_raw = st.session_state.get("estado_permiso_notif", "default")
+    estado_on_off = "ON" if perm_raw == "granted" else "OFF"
+    color_estado = "#22c55e" if estado_on_off == "ON" else "#f59e0b"
+
     st.markdown('<div class="pp-panel-box">', unsafe_allow_html=True)
     st.markdown("### 🔔 Alertas y Recordatorios")
-    if st.button("🔔 Activar / Probar notificación en PC", key="btn_test_notif_pc", use_container_width=True):
-        _reproducir_pulso_y_notificar_js(
-            "PERFECT POINT • Recordatorios PC",
-            "Permisos y pulso sonoro verificados en este dispositivo.",
+    st.markdown(
+        f'<div style="font-size:0.8rem; font-weight:800; margin-bottom:6px; color:{color_estado};">'
+        f'Estado de notificaciones: {estado_on_off}</div>',
+        unsafe_allow_html=True,
+    )
+    if st.button("🔔 Activar mis notificaciones", key="btn_activar_mis_notif", use_container_width=True):
+        _disparar_notificacion_y_pulso_js(
+            "PERFECT POINT • Notificaciones activadas",
+            "Las notificaciones en tu navegador/dispositivo están habilitadas.",
             "verde",
             solicitar_permiso=True,
         )
-        st.toast("Notificación de prueba enviada.")
+        st.rerun()
 
     with st.expander("➕ Programar / crear recordatorio", expanded=False):
         tipo_dest = st.radio(
@@ -1484,9 +1492,8 @@ def render_micro_alertas_en_pantalla():
             per_sug = "PM" if h24_sug >= 12 else "AM"
             h12_sug = h24_sug % 12 or 12
 
-            c_f, c_h12, c_m, c_p = st.columns([1.45, 0.85, 0.85, 0.9], gap="small")
-            with c_f:
-                fecha_prog = st.date_input("Fecha", value=ahora_local.date())
+            fecha_prog = st.date_input("Fecha", value=ahora_local.date())
+            c_h12, c_m, c_p = st.columns(3, gap="small")
             with c_h12:
                 horas_12_lista = list(range(1, 13))
                 hora_12 = st.selectbox("Hora", horas_12_lista, index=horas_12_lista.index(h12_sug))
@@ -1559,11 +1566,7 @@ def render_micro_alertas_en_pantalla():
             estado_prog = "En hora" if ya_llego_hora else "Programado"
 
             if ya_llego_hora:
-                activar_aviso_en_hora(
-                    a,
-                    f"due-{a.get('id', idx)}-{prog_str_24}",
-                    solicitar_permiso=False,
-                )
+                activar_aviso_en_hora(a, f"due-{a.get('id', idx)}-{prog_str_24}")
             else:
                 programar_disparo_futuro_en_navegador(a)
 
@@ -1689,8 +1692,7 @@ def render_centro_funciones():
 
 def main():
     inicializar_estado_limpio_por_sesion()
-    _sincronizar_reloj_navegador()
-    procesar_acciones_query_params()
+    _sincronizar_reloj_y_permiso_notificaciones()
 
     if not st.session_state.usuario_activo:
         aplicar_estilos_pre_app()
