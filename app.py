@@ -275,6 +275,9 @@ def inicializar_estado_limpio_por_sesion():
     if "codigo_sala_equipo" not in st.session_state:
         st.session_state.codigo_sala_equipo = "PP-EQUIPO-INTERNO"
 
+    if "espacio_horizontal_activo" not in st.session_state:
+        st.session_state.espacio_horizontal_activo = False
+
 
 def autenticar_usuario_directo(correo_in, pass_in):
     c_limpio = correo_in.strip().lower()
@@ -339,9 +342,9 @@ def aplicar_estilos_pre_app():
     color: #f8fafc;
 }
 .block-container {
-    padding-top: 4.2rem;
+    padding-top: 3.4rem;
     padding-bottom: 3rem;
-    max-width: 1140px;
+    max-width: 1180px;
 }
 .stButton > button,
 .stFormSubmitButton > button,
@@ -415,7 +418,7 @@ def aplicar_estilos_app_activa(tema, fondo_clave):
         else:
             fondo_css = "background-image: none; background-color: transparent;"
 
-    bg_card = "rgba(255, 255, 255, 0.94)" if es_claro else "rgba(11, 16, 16, 0.93)"
+    bg_card = "rgba(255, 255, 255, 0.95)" if es_claro else "rgba(11, 16, 16, 0.94)"
     texto_principal = "#090d0c" if es_claro else "#ffffff"
     texto_suave = "#334155" if es_claro else "#cbd5e1"
     borde_suave = "rgba(15, 23, 42, 0.18)" if es_claro else "rgba(16, 245, 210, 0.25)"
@@ -444,8 +447,9 @@ def aplicar_estilos_app_activa(tema, fondo_clave):
 .block-container {{
     position: relative;
     z-index: 1;
-    padding-top: 4.2rem;
-    padding-bottom: 3rem;
+    padding-top: 3.1rem;
+    padding-bottom: 2.5rem;
+    max-width: 98% !important;
 }}
 .stButton > button,
 .stFormSubmitButton > button,
@@ -456,17 +460,30 @@ def aplicar_estilos_app_activa(tema, fondo_clave):
     border-radius: 10px !important;
     font-weight: 700 !important;
     opacity: 1 !important;
+    min-height: 42px !important;
+    padding: 8px 12px !important;
+    white-space: normal !important;
+    line-height: 1.25 !important;
 }}
 .stButton > button *,
 .stFormSubmitButton > button *,
 .stLinkButton > a * {{
     color: #ffffff !important;
+    white-space: normal !important;
 }}
 .stButton > button:hover,
 .stFormSubmitButton > button:hover,
 .stLinkButton > a:hover {{
     background-color: {btn_bg_hover} !important;
     color: #ffffff !important;
+}}
+.pp-panel-box {{
+    background: {bg_card};
+    border: 1px solid {borde_suave};
+    border-radius: 16px;
+    padding: 16px 18px;
+    margin-bottom: 14px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
 }}
 .pp-user-pill {{
     display: inline-flex;
@@ -770,21 +787,35 @@ def render_titulo_centro_con_logo():
 
 
 def render_barra_funciones_horizontal(secciones_permitidas):
-    cols = st.columns(len(secciones_permitidas))
-    for idx, nombre_sec in enumerate(secciones_permitidas):
-        color_hex = FUNCIONES_COLOR.get(nombre_sec, "#10f5d2")
-        activa = st.session_state.seccion_activa == nombre_sec
-        indicador = (
-            f'<div style="height:3px; border-radius:999px; background:{color_hex}; '
-            f'box-shadow:0 0 10px {color_hex}; margin-bottom:5px;"></div>'
-            if activa
-            else f'<div style="height:3px; border-radius:999px; background:{color_hex}44; margin-bottom:5px;"></div>'
-        )
-        with cols[idx]:
-            st.markdown(indicador, unsafe_allow_html=True)
-            if st.button(nombre_sec, key=f"func_h_{idx}_{nombre_sec}", use_container_width=True):
-                st.session_state.seccion_activa = nombre_sec
-                st.rerun()
+    por_fila = 4
+    for inicio in range(0, len(secciones_permitidas), por_fila):
+        fila = secciones_permitidas[inicio : inicio + por_fila]
+        cols = st.columns(len(fila), gap="small")
+        for idx_rel, nombre_sec in enumerate(fila):
+            idx_global = inicio + idx_rel
+            color_hex = FUNCIONES_COLOR.get(nombre_sec, "#10f5d2")
+            activa = st.session_state.seccion_activa == nombre_sec
+            borde_activo = f"box-shadow: 0 0 14px {color_hex}66; border: 2px solid {color_hex} !important;" if activa else ""
+            indicador = (
+                f'<div style="height:3px; border-radius:999px; background:{color_hex}; '
+                f'box-shadow:0 0 10px {color_hex}; margin-bottom:4px;"></div>'
+                if activa
+                else f'<div style="height:3px; border-radius:999px; background:{color_hex}55; margin-bottom:4px;"></div>'
+            )
+            with cols[idx_rel]:
+                st.markdown(
+                    f"""{indicador}
+                    <style>
+                    div[data-testid="stButton"] > button[key="func_h_{idx_global}_{nombre_sec}"] {{
+                        {borde_activo}
+                    }}
+                    </style>""",
+                    unsafe_allow_html=True,
+                )
+                etiqueta = f"▸ {nombre_sec}" if activa else nombre_sec
+                if st.button(etiqueta, key=f"func_h_{idx_global}_{nombre_sec}", use_container_width=True):
+                    st.session_state.seccion_activa = nombre_sec
+                    st.rerun()
 
 
 def render_topbar_usuario_y_fondos():
@@ -851,83 +882,85 @@ def render_panel_izquierdo_config_y_marcas():
     asegurar_db_en_session()
     db = st.session_state.db
 
-    with st.expander("⚙️ Configuración y Marcas", expanded=True):
-        st.markdown("**🔑 Token IA (Gemini)**")
-        api_actual = db.get("gemini_api_key", "")
-        api_input = st.text_input(
-            "Ingresa tu API Key:",
-            value=api_actual,
-            type="password",
-            key="input_gemini_key",
-        )
-        if st.button("💾 Guardar Token", key="btn_guardar_token", use_container_width=True):
-            db["gemini_api_key"] = api_input.strip()
-            guardar_json(DATOS_MARKETING_FILE, dict(db))
+    st.markdown('<div class="pp-panel-box">', unsafe_allow_html=True)
+    st.markdown("### ⚙️ Configuración y Marcas")
+    st.markdown("**🔑 Token IA (Gemini)**")
+    api_actual = db.get("gemini_api_key", "")
+    api_input = st.text_input(
+        "Ingresa tu API Key:",
+        value=api_actual,
+        type="password",
+        key="input_gemini_key",
+    )
+    if st.button("💾 Guardar Token", key="btn_guardar_token", use_container_width=True):
+        db["gemini_api_key"] = api_input.strip()
+        guardar_json(DATOS_MARKETING_FILE, dict(db))
+        st.rerun()
+
+    if db.get("gemini_api_key"):
+        st.success("IA conectada globalmente")
+    else:
+        st.caption("Sin token guardado aún")
+
+    st.divider()
+    st.markdown("**🏷️ Gestión de Marcas**")
+    marcas_keys = list(db["marcas"].keys())
+    marca_actual = db.get("marca_activa", marcas_keys[0])
+    idx_m = marcas_keys.index(marca_actual) if marca_actual in marcas_keys else 0
+
+    marca_elegida = st.selectbox(
+        "Marca activa:",
+        marcas_keys,
+        index=idx_m,
+        key="sel_marca_activa_panel",
+    )
+    if marca_elegida != db.get("marca_activa"):
+        db["marca_activa"] = marca_elegida
+        st.session_state.marca_activa = marca_elegida
+        st.session_state.confirmar_borrar_marca = False
+        for k in estructura_marca_vacia():
+            db[k] = db["marcas"][marca_elegida][k]
+        guardar_json(DATOS_MARKETING_FILE, dict(db))
+        st.rerun()
+
+    if len(db["marcas"]) > 1:
+        if st.button("🗑️ Borrar marca activa", key="btn_pedir_borrar_marca", use_container_width=True):
+            st.session_state.confirmar_borrar_marca = True
             st.rerun()
 
-        if db.get("gemini_api_key"):
-            st.success("IA conectada globalmente")
-        else:
-            st.caption("Sin token guardado aún")
+        if st.session_state.confirmar_borrar_marca:
+            st.warning(f"⚠️ **¿Estás seguro que quieres borrarlo?** Se eliminará la marca **{marca_actual}**.")
+            bm1, bm2 = st.columns(2)
+            with bm1:
+                if st.button("✅ Sí, borrar", key="btn_confirmar_borrar_marca", use_container_width=True):
+                    del db["marcas"][marca_actual]
+                    restantes = list(db["marcas"].keys())
+                    nueva_act = restantes[0]
+                    db["marca_activa"] = nueva_act
+                    st.session_state.marca_activa = nueva_act
+                    st.session_state.confirmar_borrar_marca = False
+                    for k in estructura_marca_vacia():
+                        db[k] = db["marcas"][nueva_act][k]
+                    guardar_json(DATOS_MARKETING_FILE, dict(db))
+                    st.rerun()
+            with bm2:
+                if st.button("❌ Cancelar", key="btn_cancelar_borrar_marca", use_container_width=True):
+                    st.session_state.confirmar_borrar_marca = False
+                    st.rerun()
 
-        st.divider()
-        st.markdown("**🏷️ Gestión de Marcas**")
-        marcas_keys = list(db["marcas"].keys())
-        marca_actual = db.get("marca_activa", marcas_keys[0])
-        idx_m = marcas_keys.index(marca_actual) if marca_actual in marcas_keys else 0
-
-        marca_elegida = st.selectbox(
-            "Marca activa:",
-            marcas_keys,
-            index=idx_m,
-            key="sel_marca_activa_panel",
-        )
-        if marca_elegida != db.get("marca_activa"):
-            db["marca_activa"] = marca_elegida
-            st.session_state.marca_activa = marca_elegida
+    nueva_marca = st.text_input("Crear nueva marca:", key="input_nueva_marca")
+    if st.button("➕ Crear / Enlazar Marca", key="btn_guardar_marca", use_container_width=True):
+        limpia = nueva_marca.strip()
+        if limpia and limpia not in db["marcas"]:
+            db["marcas"][limpia] = estructura_marca_vacia()
+            db["marca_activa"] = limpia
+            st.session_state.marca_activa = limpia
             st.session_state.confirmar_borrar_marca = False
             for k in estructura_marca_vacia():
-                db[k] = db["marcas"][marca_elegida][k]
+                db[k] = db["marcas"][limpia][k]
             guardar_json(DATOS_MARKETING_FILE, dict(db))
             st.rerun()
-
-        if len(db["marcas"]) > 1:
-            if st.button("🗑️ Borrar marca activa", key="btn_pedir_borrar_marca", use_container_width=True):
-                st.session_state.confirmar_borrar_marca = True
-                st.rerun()
-
-            if st.session_state.confirmar_borrar_marca:
-                st.warning(f"⚠️ **¿Estás seguro que quieres borrarlo?** Se eliminará la marca **{marca_actual}**.")
-                bm1, bm2 = st.columns(2)
-                with bm1:
-                    if st.button("✅ Sí, borrar", key="btn_confirmar_borrar_marca", use_container_width=True):
-                        del db["marcas"][marca_actual]
-                        restantes = list(db["marcas"].keys())
-                        nueva_act = restantes[0]
-                        db["marca_activa"] = nueva_act
-                        st.session_state.marca_activa = nueva_act
-                        st.session_state.confirmar_borrar_marca = False
-                        for k in estructura_marca_vacia():
-                            db[k] = db["marcas"][nueva_act][k]
-                        guardar_json(DATOS_MARKETING_FILE, dict(db))
-                        st.rerun()
-                with bm2:
-                    if st.button("❌ Cancelar", key="btn_cancelar_borrar_marca", use_container_width=True):
-                        st.session_state.confirmar_borrar_marca = False
-                        st.rerun()
-
-        nueva_marca = st.text_input("Crear nueva marca:", key="input_nueva_marca")
-        if st.button("➕ Crear / Enlazar Marca", key="btn_guardar_marca", use_container_width=True):
-            limpia = nueva_marca.strip()
-            if limpia and limpia not in db["marcas"]:
-                db["marcas"][limpia] = estructura_marca_vacia()
-                db["marca_activa"] = limpia
-                st.session_state.marca_activa = limpia
-                st.session_state.confirmar_borrar_marca = False
-                for k in estructura_marca_vacia():
-                    db[k] = db["marcas"][limpia][k]
-                guardar_json(DATOS_MARKETING_FILE, dict(db))
-                st.rerun()
+    st.markdown("</div>", unsafe_allow_html=True)
 
 
 def render_micro_alertas_en_pantalla():
@@ -938,82 +971,83 @@ def render_micro_alertas_en_pantalla():
     archivadas = datos_alerta["archivadas"]
     autor_actual = st.session_state.usuario_activo.get("nombre", "Usuario")
 
-    with st.expander("🔔 Alertas y Recordatorios", expanded=True):
-        if st.button("🔔 Activar / Probar notificación en PC", key="btn_test_notif_pc", use_container_width=True):
-            disparar_notificacion_pc(
-                "PERFECT POINT • Recordatorios PC",
-                "Notificaciones activadas en este navegador para tu equipo.",
-                f"test-notif-{datetime.now().strftime('%Y%m%d%H%M%S')}",
+    st.markdown('<div class="pp-panel-box">', unsafe_allow_html=True)
+    st.markdown("### 🔔 Alertas y Recordatorios")
+    if st.button("🔔 Activar / Probar notificación en PC", key="btn_test_notif_pc", use_container_width=True):
+        disparar_notificacion_pc(
+            "PERFECT POINT • Recordatorios PC",
+            "Notificaciones activadas en este navegador para tu equipo.",
+            f"test-notif-{datetime.now().strftime('%Y%m%d%H%M%S')}",
+        )
+        st.toast("Solicitud de notificación enviada a tu PC.")
+
+    with st.expander("➕ Programar / crear alerta", expanded=False):
+        with st.form("form_alerta_programada", clear_on_submit=True):
+            sel_nivel = st.selectbox(
+                "Foquito",
+                [
+                    ("verde", "🟢 Verde • Recordatorio"),
+                    ("amarillo", "🟡 Amarillo • Aviso"),
+                    ("rojo", "🔴 Rojo • Urgencia"),
+                ],
+                format_func=lambda x: x[1],
             )
-            st.toast("Solicitud de notificación enviada a tu PC.")
+            tit = st.text_input("Título")
+            msg = st.text_area("Mensaje", height=70)
+            c_f, c_h = st.columns(2)
+            with c_f:
+                fecha_prog = st.date_input("Fecha programada", value=datetime.now().date())
+            with c_h:
+                hora_prog = st.time_input("Hora programada", value=datetime.now().time().replace(microsecond=0))
 
-        with st.expander("➕ Programar / crear alerta", expanded=False):
-            with st.form("form_alerta_programada", clear_on_submit=True):
-                sel_nivel = st.selectbox(
-                    "Foquito",
-                    [
-                        ("verde", "🟢 Verde • Recordatorio"),
-                        ("amarillo", "🟡 Amarillo • Aviso"),
-                        ("rojo", "🔴 Rojo • Urgencia"),
-                    ],
-                    format_func=lambda x: x[1],
-                )
-                tit = st.text_input("Título")
-                msg = st.text_area("Mensaje", height=70)
-                c_f, c_h = st.columns(2)
-                with c_f:
-                    fecha_prog = st.date_input("Fecha programada", value=datetime.now().date())
-                with c_h:
-                    hora_prog = st.time_input("Hora programada", value=datetime.now().time().replace(microsecond=0))
-
-                if st.form_submit_button("Guardar alerta"):
-                    if tit.strip() and msg.strip():
-                        nv = sel_nivel[0]
-                        cat = {"verde": "Recordatorio", "amarillo": "Aviso", "rojo": "Urgencia"}[nv]
-                        prog_dt = datetime.combine(fecha_prog, hora_prog).strftime("%Y-%m-%d %H:%M")
-                        nueva_alerta = {
-                            "id": f"al-{int(datetime.now().timestamp() * 1000)}",
-                            "nivel": nv,
-                            "categoria": cat,
-                            "titulo": tit.strip(),
-                            "mensaje": msg.strip(),
-                            "creado_por": autor_actual,
-                            "fecha_creacion": datetime.now().strftime("%Y-%m-%d %H:%M"),
-                            "programada_para": prog_dt,
-                        }
-                        activas.insert(0, nueva_alerta)
-                        todas_alertas[id_cuenta]["activas"] = activas
-                        guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
-                        disparar_notificacion_pc(
-                            f"PERFECT POINT • {cat}: {nueva_alerta['titulo']}",
-                            f"{nueva_alerta['mensaje']} (Prog: {prog_dt})",
-                            f"created-{nueva_alerta['id']}",
-                        )
-                        st.rerun()
-
-        if st.button("🗑️ Borrar todo el historial", key="btn_borrar_todo_historial", use_container_width=True):
-            todas_alertas[id_cuenta] = {"activas": [], "archivadas": []}
-            guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
-            st.rerun()
-
-        if not activas:
-            st.caption("Sin alertas activas en este equipo.")
-        else:
-            ahora_str = datetime.now().strftime("%Y-%m-%d %H:%M")
-            for idx, a in enumerate(list(activas)):
-                nv = a.get("nivel", "verde")
-                prog_str = a.get("programada_para", a.get("fecha_creacion", ""))
-                es_vencida_o_ahora = prog_str <= ahora_str
-                estado_prog = "En hora / Vencida" if es_vencida_o_ahora else "Programada"
-
-                if es_vencida_o_ahora:
+            if st.form_submit_button("Guardar alerta"):
+                if tit.strip() and msg.strip():
+                    nv = sel_nivel[0]
+                    cat = {"verde": "Recordatorio", "amarillo": "Aviso", "rojo": "Urgencia"}[nv]
+                    prog_dt = datetime.combine(fecha_prog, hora_prog).strftime("%Y-%m-%d %H:%M")
+                    nueva_alerta = {
+                        "id": f"al-{int(datetime.now().timestamp() * 1000)}",
+                        "nivel": nv,
+                        "categoria": cat,
+                        "titulo": tit.strip(),
+                        "mensaje": msg.strip(),
+                        "creado_por": autor_actual,
+                        "fecha_creacion": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                        "programada_para": prog_dt,
+                    }
+                    activas.insert(0, nueva_alerta)
+                    todas_alertas[id_cuenta]["activas"] = activas
+                    guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
                     disparar_notificacion_pc(
-                        f"PERFECT POINT • {a.get('categoria', 'Aviso')}: {a.get('titulo', '')}",
-                        f"{a.get('mensaje', '')} • Creada por {a.get('creado_por', 'Usuario')}",
-                        f"due-{a.get('id', idx)}-{prog_str}",
+                        f"PERFECT POINT • {cat}: {nueva_alerta['titulo']}",
+                        f"{nueva_alerta['mensaje']} (Prog: {prog_dt})",
+                        f"created-{nueva_alerta['id']}",
                     )
+                    st.rerun()
 
-                alerta_html = f"""<div class="pp-alerta-card">
+    if st.button("🗑️ Borrar todo el historial", key="btn_borrar_todo_historial", use_container_width=True):
+        todas_alertas[id_cuenta] = {"activas": [], "archivadas": []}
+        guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
+        st.rerun()
+
+    if not activas:
+        st.caption("Sin alertas activas en este equipo.")
+    else:
+        ahora_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+        for idx, a in enumerate(list(activas)):
+            nv = a.get("nivel", "verde")
+            prog_str = a.get("programada_para", a.get("fecha_creacion", ""))
+            es_vencida_o_ahora = prog_str <= ahora_str
+            estado_prog = "En hora / Vencida" if es_vencida_o_ahora else "Programada"
+
+            if es_vencida_o_ahora:
+                disparar_notificacion_pc(
+                    f"PERFECT POINT • {a.get('categoria', 'Aviso')}: {a.get('titulo', '')}",
+                    f"{a.get('mensaje', '')} • Creada por {a.get('creado_por', 'Usuario')}",
+                    f"due-{a.get('id', idx)}-{prog_str}",
+                )
+
+            alerta_html = f"""<div class="pp-alerta-card">
 <div class="pp-alerta-header">
 <span class="pp-foco pp-foco-{nv}"></span>
 <span>{a["categoria"]}: {a["titulo"]}</span>
@@ -1021,37 +1055,38 @@ def render_micro_alertas_en_pantalla():
 <div class="pp-alerta-msg">{a["mensaje"]}</div>
 <div class="pp-alerta-meta">Por: <b>{a.get("creado_por", "Usuario")}</b> • Creada: {a.get("fecha_creacion", "")} • Prog: {prog_str} ({estado_prog})</div>
 </div>"""
-                st.markdown(alerta_html, unsafe_allow_html=True)
+            st.markdown(alerta_html, unsafe_allow_html=True)
 
-                b_arch, b_bor = st.columns(2)
-                with b_arch:
-                    if st.button("Acuse / Archivar", key=f"arch_alerta_{a['id']}_{idx}", use_container_width=True):
-                        item = activas.pop(idx)
-                        item["acuse_por"] = autor_actual
-                        item["acuse_fecha"] = datetime.now().strftime("%Y-%m-%d %H:%M")
-                        archivadas.insert(0, item)
-                        todas_alertas[id_cuenta]["activas"] = activas
-                        todas_alertas[id_cuenta]["archivadas"] = archivadas
-                        guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
-                        st.rerun()
-                with b_bor:
-                    if st.button("Borrar", key=f"bor_alerta_{a['id']}_{idx}", use_container_width=True):
-                        activas.pop(idx)
-                        todas_alertas[id_cuenta]["activas"] = activas
-                        guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
-                        st.rerun()
+            b_arch, b_bor = st.columns(2)
+            with b_arch:
+                if st.button("Acuse / Archivar", key=f"arch_alerta_{a['id']}_{idx}", use_container_width=True):
+                    item = activas.pop(idx)
+                    item["acuse_por"] = autor_actual
+                    item["acuse_fecha"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+                    archivadas.insert(0, item)
+                    todas_alertas[id_cuenta]["activas"] = activas
+                    todas_alertas[id_cuenta]["archivadas"] = archivadas
+                    guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
+                    st.rerun()
+            with b_bor:
+                if st.button("Borrar", key=f"bor_alerta_{a['id']}_{idx}", use_container_width=True):
+                    activas.pop(idx)
+                    todas_alertas[id_cuenta]["activas"] = activas
+                    guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
+                    st.rerun()
 
-        if archivadas:
-            with st.expander(f"📥 Archivadas / Acuses ({len(archivadas)})", expanded=False):
-                for idx_ar, ar in enumerate(list(archivadas)):
-                    st.markdown(
-                        f"**{ar.get('titulo', '')}** — Acuse por *{ar.get('acuse_por', '')}* ({ar.get('acuse_fecha', '')})"
-                    )
-                    if st.button("Eliminar del archivo", key=f"del_arch_{ar['id']}_{idx_ar}"):
-                        archivadas.pop(idx_ar)
-                        todas_alertas[id_cuenta]["archivadas"] = archivadas
-                        guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
-                        st.rerun()
+    if archivadas:
+        with st.expander(f"📥 Archivadas / Acuses ({len(archivadas)})", expanded=False):
+            for idx_ar, ar in enumerate(list(archivadas)):
+                st.markdown(
+                    f"**{ar.get('titulo', '')}** — Acuse por *{ar.get('acuse_por', '')}* ({ar.get('acuse_fecha', '')})"
+                )
+                if st.button("Eliminar del archivo", key=f"del_arch_{ar['id']}_{idx_ar}"):
+                    archivadas.pop(idx_ar)
+                    todas_alertas[id_cuenta]["archivadas"] = archivadas
+                    guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
+                    st.rerun()
+    st.markdown("</div>", unsafe_allow_html=True)
 
 
 def ejecutar_modulo_existente(nombre_seccion):
@@ -1081,6 +1116,60 @@ def ejecutar_modulo_existente(nombre_seccion):
         st.error(f"Error al ejecutar `{ruta_mod}`: {exc}")
 
 
+def render_centro_funciones():
+    st.markdown('<div class="pp-panel-box">', unsafe_allow_html=True)
+    render_titulo_centro_con_logo()
+    marca_actual = st.session_state.db.get("marca_activa", "")
+    if marca_actual:
+        st.caption(f"Trabajando actualmente en: **{marca_actual}** • Función activa: **{st.session_state.seccion_activa}**")
+
+    secciones = obtener_secciones_usuario(
+        st.session_state.usuario_activo,
+        st.session_state.es_super_admin_plataforma,
+    )
+    if st.session_state.seccion_activa not in secciones:
+        st.session_state.seccion_activa = secciones[0]
+
+    render_barra_funciones_horizontal(secciones)
+    st.divider()
+
+    seleccion = st.session_state.seccion_activa
+    if seleccion == "👥 equipo y permisos":
+        render_seccion_equipo_permisos(
+            cargar_json_fn=cargar_json,
+            guardar_cuenta_fn=guardar_cuenta_actualizada,
+            obtener_cuenta_fn=obtener_cuenta_por_id,
+            archivo_cuentas=REGISTRO_COMPRADORES_FILE,
+            max_usuarios_basico=MAX_USUARIOS_PLAN_BASICO,
+            super_admin_usuario=SUPER_ADMIN_USUARIO,
+            super_admin_correo=SUPER_ADMIN_CORREO,
+            iconos_marketing=ICONOS_MARKETING,
+            funciones_base=FUNCIONES_BASE,
+            beneficios_disponibles=BENEFICIOS_DISPONIBLES,
+        )
+    elif seleccion == "🔐 admin de cuentas" and st.session_state.es_super_admin_plataforma:
+        render_seccion_admin_cuentas(
+            cargar_json_fn=cargar_json,
+            guardar_json_fn=guardar_json,
+            guardar_cuenta_fn=guardar_cuenta_actualizada,
+            archivo_cuentas=REGISTRO_COMPRADORES_FILE,
+            max_usuarios_basico=MAX_USUARIOS_PLAN_BASICO,
+            super_admin_correo=SUPER_ADMIN_CORREO,
+        )
+    else:
+        ejecutar_modulo_existente(seleccion)
+    st.markdown("</div>", unsafe_allow_html=True)
+
+
+def render_divisor_horizontal_entre_paneles():
+    expandido = bool(st.session_state.espacio_horizontal_activo)
+    texto_btn = "⇤ Contraer" if expandido else "↔ Expandir"
+    ayuda_btn = "Volver a vista de 3 paneles (API, Funciones y Recordatorios)" if expandido else "Desplegar espacio de manera horizontal"
+    if st.button(texto_btn, key="btn_toggle_espacio_horizontal", help=ayuda_btn, use_container_width=True):
+        st.session_state.espacio_horizontal_activo = not expandido
+        st.rerun()
+
+
 def main():
     inicializar_estado_limpio_por_sesion()
 
@@ -1093,56 +1182,27 @@ def main():
     render_topbar_usuario_y_fondos()
     render_guia_holograma_3d()
 
-    col_left, col_center, col_right = st.columns([1.15, 3.1, 1.25])
-
-    with col_left:
-        render_panel_izquierdo_config_y_marcas()
-
-    with col_center:
-        with st.expander("📂 Información Principal y Funciones", expanded=True):
-            render_titulo_centro_con_logo()
-            marca_actual = st.session_state.db.get("marca_activa", "")
-            if marca_actual:
-                st.caption(f"Trabajando actualmente en: **{marca_actual}**")
-
-            secciones = obtener_secciones_usuario(
-                st.session_state.usuario_activo,
-                st.session_state.es_super_admin_plataforma,
-            )
-            if st.session_state.seccion_activa not in secciones:
-                st.session_state.seccion_activa = secciones[0]
-
-            render_barra_funciones_horizontal(secciones)
-            st.divider()
-
-            seleccion = st.session_state.seccion_activa
-            if seleccion == "👥 equipo y permisos":
-                render_seccion_equipo_permisos(
-                    cargar_json_fn=cargar_json,
-                    guardar_cuenta_fn=guardar_cuenta_actualizada,
-                    obtener_cuenta_fn=obtener_cuenta_por_id,
-                    archivo_cuentas=REGISTRO_COMPRADORES_FILE,
-                    max_usuarios_basico=MAX_USUARIOS_PLAN_BASICO,
-                    super_admin_usuario=SUPER_ADMIN_USUARIO,
-                    super_admin_correo=SUPER_ADMIN_CORREO,
-                    iconos_marketing=ICONOS_MARKETING,
-                    funciones_base=FUNCIONES_BASE,
-                    beneficios_disponibles=BENEFICIOS_DISPONIBLES,
-                )
-            elif seleccion == "🔐 admin de cuentas" and st.session_state.es_super_admin_plataforma:
-                render_seccion_admin_cuentas(
-                    cargar_json_fn=cargar_json,
-                    guardar_json_fn=guardar_json,
-                    guardar_cuenta_fn=guardar_cuenta_actualizada,
-                    archivo_cuentas=REGISTRO_COMPRADORES_FILE,
-                    max_usuarios_basico=MAX_USUARIOS_PLAN_BASICO,
-                    super_admin_correo=SUPER_ADMIN_CORREO,
-                )
-            else:
-                ejecutar_modulo_existente(seleccion)
-
-    with col_right:
-        render_micro_alertas_en_pantalla()
+    if st.session_state.espacio_horizontal_activo:
+        col_toggle, col_wide = st.columns([0.14, 1.86], gap="small")
+        with col_toggle:
+            render_divisor_horizontal_entre_paneles()
+        with col_wide:
+            render_centro_funciones()
+    else:
+        col_left, col_div1, col_center, col_div2, col_right = st.columns(
+            [1.05, 0.14, 2.95, 0.14, 1.15],
+            gap="small",
+        )
+        with col_left:
+            render_panel_izquierdo_config_y_marcas()
+        with col_div1:
+            render_divisor_horizontal_entre_paneles()
+        with col_center:
+            render_centro_funciones()
+        with col_div2:
+            render_divisor_horizontal_entre_paneles()
+        with col_right:
+            render_micro_alertas_en_pantalla()
 
 
 if __name__ == "__main__":
