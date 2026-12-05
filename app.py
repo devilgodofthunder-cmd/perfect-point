@@ -2,7 +2,7 @@ import base64
 import json
 import os
 import urllib.parse
-from datetime import datetime
+from datetime import datetime, timedelta
 import streamlit as st
 import streamlit.components.v1 as components
 
@@ -182,7 +182,7 @@ def asegurar_db_en_session():
                 db["marcas"][nombre_m] = estructura_marca_vacia()
             else:
                 vacia = estructura_marca_vacia()
-                for k, def_val in vacia.items():
+                for k in vacia:
                     if k == "logo_b64":
                         data_m.setdefault("logo_b64", None)
                     elif k not in data_m or not isinstance(data_m[k], list):
@@ -214,7 +214,7 @@ def obtener_alertas_cuenta(id_cuenta):
     return todas
 
 
-def emitir_alerta_sonora_y_notificacion(titulo, cuerpo, nivel, clave_unica, solicitar_permiso=False):
+def emitir_alerta_sonora_y_notificacion(titulo, cuerpo, nivel, clave_unica, alerta_id=None, solicitar_permiso=False):
     if "notificaciones_disparadas" not in st.session_state:
         st.session_state.notificaciones_disparadas = []
     if clave_unica in st.session_state.notificaciones_disparadas:
@@ -226,6 +226,7 @@ def emitir_alerta_sonora_y_notificacion(titulo, cuerpo, nivel, clave_unica, soli
         "cuerpo": cuerpo,
         "nivel": nivel if nivel in ("verde", "amarillo", "rojo") else "verde",
         "clave": clave_unica,
+        "alerta_id": alerta_id,
         "hora": datetime.now().strftime("%H:%M:%S"),
     }
 
@@ -283,6 +284,45 @@ def emitir_alerta_sonora_y_notificacion(titulo, cuerpo, nivel, clave_unica, soli
     )
 
 
+def _resolver_alerta_por_id(alerta_id):
+    id_cuenta = st.session_state.id_cuenta_activa or "default"
+    todas_alertas = obtener_alertas_cuenta(id_cuenta)
+    activas = todas_alertas[id_cuenta]["activas"]
+    archivadas = todas_alertas[id_cuenta]["archivadas"]
+    autor_actual = st.session_state.usuario_activo.get("nombre", "Usuario")
+
+    for i, item in enumerate(list(activas)):
+        if item.get("id") == alerta_id:
+            resuelta = activas.pop(i)
+            resuelta["acuse_por"] = autor_actual
+            resuelta["acuse_fecha"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+            archivadas.insert(0, resuelta)
+            todas_alertas[id_cuenta]["activas"] = activas
+            todas_alertas[id_cuenta]["archivadas"] = archivadas
+            guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
+            break
+    st.session_state.aviso_lateral_activo = None
+
+
+def _postergar_alerta_por_id(alerta_id, minutos=5):
+    id_cuenta = st.session_state.id_cuenta_activa or "default"
+    todas_alertas = obtener_alertas_cuenta(id_cuenta)
+    activas = todas_alertas[id_cuenta]["activas"]
+    nueva_hora = (datetime.now() + timedelta(minutes=minutos)).strftime("%Y-%m-%d %H:%M")
+
+    for item in activas:
+        if item.get("id") == alerta_id:
+            item["programada_para"] = nueva_hora
+            st.session_state.notificaciones_disparadas = [
+                k for k in st.session_state.get("notificaciones_disparadas", []) if str(alerta_id) not in str(k)
+            ]
+            break
+
+    todas_alertas[id_cuenta]["activas"] = activas
+    guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
+    st.session_state.aviso_lateral_activo = None
+
+
 def render_aviso_flotante_lateral_derecho():
     aviso = st.session_state.get("aviso_lateral_activo")
     if not aviso:
@@ -306,23 +346,23 @@ def render_aviso_flotante_lateral_derecho():
                 border-color: {hex_c};
             }}
             50% {{
-                transform: translateY(-2px) scale(1.015);
+                transform: translateY(-2px) scale(1.012);
                 box-shadow: 0 0 28px {glow_c}, 0 14px 32px rgba(0,0,0,0.65);
                 border-color: #ffffff;
             }}
         }}
         .pp-toast-derecha {{
             position: fixed;
-            top: 78px;
-            right: 22px;
-            width: 320px;
+            bottom: 24px;
+            right: 24px;
+            width: 330px;
             max-width: calc(100vw - 36px);
             background: rgba(10, 15, 16, 0.97);
             border: 2px solid {hex_c};
             border-left: 7px solid {hex_c};
             border-radius: 14px;
-            padding: 13px 15px;
-            z-index: 9999;
+            padding: 13px 15px 46px 15px;
+            z-index: 9998;
             animation: ppPulseAlerta 1.25s ease-in-out infinite;
         }}
         .pp-toast-badge {{
@@ -337,6 +377,13 @@ def render_aviso_flotante_lateral_derecho():
             border-radius: 999px;
             margin-bottom: 6px;
         }}
+        .pp-toast-acciones-fijas {{
+            position: fixed;
+            bottom: 32px;
+            right: 34px;
+            width: 310px;
+            z-index: 9999;
+        }}
         </style>
         <div class="pp-toast-derecha">
             <div class="pp-toast-badge">PERFECT POINT • {nv.upper()} • {aviso.get("hora", "")}</div>
@@ -346,6 +393,25 @@ def render_aviso_flotante_lateral_derecho():
         """,
         unsafe_allow_html=True,
     )
+
+    alerta_id = aviso.get("alerta_id")
+    st.markdown('<div class="pp-toast-acciones-fijas">', unsafe_allow_html=True)
+    c_res, c_pos = st.columns(2, gap="small")
+    with c_res:
+        if st.button("✅ Resolver", key="btn_toast_resolver", use_container_width=True):
+            if alerta_id:
+                _resolver_alerta_por_id(alerta_id)
+            else:
+                st.session_state.aviso_lateral_activo = None
+            st.rerun()
+    with c_pos:
+        if st.button("⏱️ Postergar", key="btn_toast_postergar", use_container_width=True):
+            if alerta_id:
+                _postergar_alerta_por_id(alerta_id, minutos=5)
+            else:
+                st.session_state.aviso_lateral_activo = None
+            st.rerun()
+    st.markdown("</div>", unsafe_allow_html=True)
 
 
 def inicializar_estado_limpio_por_sesion():
@@ -635,6 +701,21 @@ def aplicar_estilos_app_activa(tema, fondo_clave):
     padding: 16px 18px;
     margin-bottom: 14px;
     box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+}}
+.pp-slider-frame {{
+    background: {bg_card};
+    border: 1px solid {acento};
+    border-radius: 12px;
+    padding: 6px 12px 2px 12px;
+    text-align: center;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+}}
+.pp-slider-frame-title {{
+    font-size: 0.75rem;
+    font-weight: 800;
+    color: {texto_principal};
+    letter-spacing: 0.4px;
+    margin-bottom: 2px;
 }}
 .pp-user-pill {{
     display: inline-flex;
@@ -955,7 +1036,7 @@ def render_barra_funciones_horizontal(secciones_permitidas):
 
 
 def render_topbar_usuario_y_fondos():
-    c_izq, c_der = st.columns([1.6, 4.8])
+    c_izq, c_der = st.columns([1.45, 5.15], gap="small")
 
     with c_izq:
         u = st.session_state.usuario_activo
@@ -968,9 +1049,12 @@ def render_topbar_usuario_y_fondos():
         st.markdown(pill_html, unsafe_allow_html=True)
 
     with c_der:
-        s1, s2, s3, s4, s5, s6, s7 = st.columns([1.55, 0.85, 1.2, 0.95, 1.2, 1.0, 0.8])
+        s1, s2, s3, s4, s5, s6, s7 = st.columns([1.85, 0.85, 1.15, 0.95, 1.15, 1.0, 0.75], gap="small")
         with s1:
-            st.caption("Ajusta tu espacio de trabajo")
+            st.markdown(
+                '<div class="pp-slider-frame"><div class="pp-slider-frame-title">Ajusta tu espacio de trabajo</div>',
+                unsafe_allow_html=True,
+            )
             nuevo_ancho = st.slider(
                 "Ajusta tu espacio de trabajo",
                 min_value=45,
@@ -981,6 +1065,7 @@ def render_topbar_usuario_y_fondos():
                 label_visibility="collapsed",
                 help="Arrastra para ajustar manualmente el ancho del espacio central",
             )
+            st.markdown("</div>", unsafe_allow_html=True)
             if nuevo_ancho != st.session_state.get("ancho_centro_pct", 56):
                 st.session_state.ancho_centro_pct = nuevo_ancho
         with s2:
@@ -1081,7 +1166,7 @@ def render_panel_izquierdo_config_y_marcas():
     if logo_marca_actual:
         st.markdown(
             f'<div style="display:flex; align-items:center; gap:10px; margin:6px 0 10px 0;">'
-            f'<img src="data:image/png;base64,{logo_marca_actual}" style="width:44px; height:44px; object-fit:contain; border-radius:8px; border:1px solid rgba(16,245,210,0.4); background:#050808; padding:3px;" alt="Logo {marca_actual}">'
+            f'<img src="data:image/png;base64,{logo_marca_actual}" style="width:46px; height:46px; object-fit:contain; border-radius:8px; border:1px solid rgba(16,245,210,0.4); background:#050808; padding:3px;" alt="Logo {marca_actual}">'
             f'<span style="font-size:0.82rem; font-weight:700;">Logo de {marca_actual}</span>'
             f'</div>',
             unsafe_allow_html=True,
@@ -1159,9 +1244,10 @@ def render_micro_alertas_en_pantalla():
             "Notificaciones y pulso de aviso activados en este equipo.",
             "verde",
             f"test-notif-{datetime.now().strftime('%Y%m%d%H%M%S')}",
+            alerta_id=None,
             solicitar_permiso=True,
         )
-        st.toast("Aviso activado: revisa permisos del navegador y el aviso lateral derecho.")
+        st.toast("Aviso activado: revisa permisos del navegador y el aviso inferior derecho.")
 
     with st.expander("➕ Programar / crear alerta", expanded=False):
         with st.form("form_alerta_programada", clear_on_submit=True):
@@ -1180,15 +1266,17 @@ def render_micro_alertas_en_pantalla():
             with c_f:
                 fecha_prog = st.date_input("Fecha programada", value=datetime.now().date())
             with c_h:
-                hora_prog = st.time_input("Hora programada", value=datetime.now().time().replace(microsecond=0))
+                hora_base = (datetime.now() + timedelta(minutes=2)).time().replace(second=0, microsecond=0)
+                hora_prog = st.time_input("Hora programada", value=hora_base, step=60)
 
             if st.form_submit_button("Guardar alerta"):
                 if tit.strip() and msg.strip():
                     nv = sel_nivel[0]
                     cat = {"verde": "Recordatorio", "amarillo": "Aviso", "rojo": "Urgencia"}[nv]
                     prog_dt = datetime.combine(fecha_prog, hora_prog).strftime("%Y-%m-%d %H:%M")
+                    alerta_id_nuevo = f"al-{int(datetime.now().timestamp() * 1000)}"
                     nueva_alerta = {
-                        "id": f"al-{int(datetime.now().timestamp() * 1000)}",
+                        "id": alerta_id_nuevo,
                         "nivel": nv,
                         "categoria": cat,
                         "titulo": tit.strip(),
@@ -1200,13 +1288,15 @@ def render_micro_alertas_en_pantalla():
                     activas.insert(0, nueva_alerta)
                     todas_alertas[id_cuenta]["activas"] = activas
                     guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
-                    emitir_alerta_sonora_y_notificacion(
-                        f"PERFECT POINT • {cat}: {nueva_alerta['titulo']}",
-                        f"{nueva_alerta['mensaje']} (Prog: {prog_dt})",
-                        nv,
-                        f"created-{nueva_alerta['id']}",
-                        solicitar_permiso=True,
-                    )
+                    if prog_dt <= datetime.now().strftime("%Y-%m-%d %H:%M"):
+                        emitir_alerta_sonora_y_notificacion(
+                            f"PERFECT POINT • {cat}: {nueva_alerta['titulo']}",
+                            f"{nueva_alerta['mensaje']} (Prog: {prog_dt})",
+                            nv,
+                            f"due-{alerta_id_nuevo}-{prog_dt}",
+                            alerta_id=alerta_id_nuevo,
+                            solicitar_permiso=True,
+                        )
                     st.rerun()
 
     if st.button("🗑️ Borrar todo el historial", key="btn_borrar_todo_historial", use_container_width=True):
@@ -1231,6 +1321,7 @@ def render_micro_alertas_en_pantalla():
                     f"{a.get('mensaje', '')} • Creada por {a.get('creado_por', 'Usuario')}",
                     nv,
                     f"due-{a.get('id', idx)}-{prog_str}",
+                    alerta_id=a.get("id"),
                     solicitar_permiso=False,
                 )
 
@@ -1247,20 +1338,14 @@ def render_micro_alertas_en_pantalla():
             b_arch, b_bor = st.columns(2)
             with b_arch:
                 if st.button("Acuse / Archivar", key=f"arch_alerta_{a['id']}_{idx}", use_container_width=True):
-                    item = activas.pop(idx)
-                    item["acuse_por"] = autor_actual
-                    item["acuse_fecha"] = datetime.now().strftime("%Y-%m-%d %H:%M")
-                    archivadas.insert(0, item)
-                    todas_alertas[id_cuenta]["activas"] = activas
-                    todas_alertas[id_cuenta]["archivadas"] = archivadas
-                    if st.session_state.get("aviso_lateral_activo", {}) and st.session_state["aviso_lateral_activo"].get("clave", "").endswith(str(a["id"])):
-                        st.session_state.aviso_lateral_activo = None
-                    guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
+                    _resolver_alerta_por_id(a["id"])
                     st.rerun()
             with b_bor:
                 if st.button("Borrar", key=f"bor_alerta_{a['id']}_{idx}", use_container_width=True):
                     activas.pop(idx)
                     todas_alertas[id_cuenta]["activas"] = activas
+                    if st.session_state.get("aviso_lateral_activo", {}) and st.session_state["aviso_lateral_activo"].get("alerta_id") == a["id"]:
+                        st.session_state.aviso_lateral_activo = None
                     guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
                     st.rerun()
 
