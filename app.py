@@ -107,6 +107,7 @@ def estructura_marca_vacia():
         "eventos": [],
         "resultados": [],
         "archivos": [],
+        "logo_b64": None,
     }
 
 
@@ -115,6 +116,15 @@ def img_a_base64(ruta):
         with open(ruta, "rb") as f:
             return base64.b64encode(f.read()).decode("utf-8")
     return None
+
+
+def archivo_subido_a_base64(uploaded_file):
+    if not uploaded_file:
+        return None
+    try:
+        return base64.b64encode(uploaded_file.getvalue()).decode("utf-8")
+    except Exception:
+        return None
 
 
 def cargar_json(ruta, default):
@@ -171,8 +181,11 @@ def asegurar_db_en_session():
             if not isinstance(data_m, dict):
                 db["marcas"][nombre_m] = estructura_marca_vacia()
             else:
-                for k in estructura_marca_vacia():
-                    if k not in data_m or not isinstance(data_m[k], list):
+                vacia = estructura_marca_vacia()
+                for k, def_val in vacia.items():
+                    if k == "logo_b64":
+                        data_m.setdefault("logo_b64", None)
+                    elif k not in data_m or not isinstance(data_m[k], list):
                         data_m[k] = []
 
     marcas_lista = list(db["marcas"].keys())
@@ -182,7 +195,7 @@ def asegurar_db_en_session():
     marca_sel = db["marca_activa"]
     st.session_state.marca_activa = marca_sel
 
-    for k in estructura_marca_vacia():
+    for k in ("presupuestos", "gastos", "contenidos", "parrilla", "eventos", "resultados", "archivos"):
         db[k] = db["marcas"][marca_sel][k]
 
     if "gemini_api_key" not in db:
@@ -201,35 +214,137 @@ def obtener_alertas_cuenta(id_cuenta):
     return todas
 
 
-def disparar_notificacion_pc(titulo, cuerpo, clave_unica):
+def emitir_alerta_sonora_y_notificacion(titulo, cuerpo, nivel, clave_unica, solicitar_permiso=False):
     if "notificaciones_disparadas" not in st.session_state:
         st.session_state.notificaciones_disparadas = []
     if clave_unica in st.session_state.notificaciones_disparadas:
         return
     st.session_state.notificaciones_disparadas.append(clave_unica)
 
+    st.session_state.aviso_lateral_activo = {
+        "titulo": titulo,
+        "cuerpo": cuerpo,
+        "nivel": nivel if nivel in ("verde", "amarillo", "rojo") else "verde",
+        "clave": clave_unica,
+        "hora": datetime.now().strftime("%H:%M:%S"),
+    }
+
     safe_title = json.dumps(titulo)
     safe_body = json.dumps(cuerpo)
+    safe_nivel = json.dumps(nivel)
+    req_perm_js = "true" if solicitar_permiso else "false"
+
     components.html(
         f"""
         <script>
         (function() {{
             const t = {safe_title};
             const b = {safe_body};
-            if (!("Notification" in window)) return;
-            if (Notification.permission === "granted") {{
-                new Notification(t, {{ body: b }});
-            }} else if (Notification.permission !== "denied") {{
-                Notification.requestPermission().then(function(perm) {{
-                    if (perm === "granted") {{
-                        new Notification(t, {{ body: b }});
-                    }}
-                }});
+            const nv = {safe_nivel};
+            const forceReq = {req_perm_js};
+
+            try {{
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                if (AudioCtx) {{
+                    const ctx = new AudioCtx();
+                    const osc = ctx.createOscillator();
+                    const gain = ctx.createGain();
+                    osc.type = "sine";
+                    const baseFreq = nv === "rojo" ? 740 : (nv === "amarillo" ? 620 : 520);
+                    osc.frequency.setValueAtTime(baseFreq, ctx.currentTime);
+                    osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.25, ctx.currentTime + 0.14);
+
+                    gain.gain.setValueAtTime(0.001, ctx.currentTime);
+                    gain.gain.exponentialRampToValueAtTime(0.045, ctx.currentTime + 0.03);
+                    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.28);
+
+                    osc.connect(gain);
+                    gain.connect(ctx.destination);
+                    osc.start();
+                    osc.stop(ctx.currentTime + 0.29);
+                }}
+            }} catch (e) {{}}
+
+            if ("Notification" in window) {{
+                if (Notification.permission === "granted") {{
+                    new Notification(t, {{ body: b, silent: false }});
+                }} else if (forceReq && Notification.permission !== "denied") {{
+                    Notification.requestPermission().then(function(perm) {{
+                        if (perm === "granted") {{
+                            new Notification(t, {{ body: b, silent: false }});
+                        }}
+                    }});
+                }}
             }}
         }})();
         </script>
         """,
         height=0,
+    )
+
+
+def render_aviso_flotante_lateral_derecho():
+    aviso = st.session_state.get("aviso_lateral_activo")
+    if not aviso:
+        return
+
+    nv = aviso.get("nivel", "verde")
+    colores_nivel = {
+        "verde": ("#22c55e", "rgba(34, 197, 94, 0.22)", "rgba(34, 197, 94, 0.85)"),
+        "amarillo": ("#eab308", "rgba(234, 179, 8, 0.22)", "rgba(234, 179, 8, 0.85)"),
+        "rojo": ("#ef4444", "rgba(239, 68, 68, 0.25)", "rgba(239, 68, 68, 0.9)"),
+    }
+    hex_c, bg_c, glow_c = colores_nivel.get(nv, colores_nivel["verde"])
+
+    st.markdown(
+        f"""
+        <style>
+        @keyframes ppPulseAlerta {{
+            0%, 100% {{
+                transform: translateY(0) scale(1);
+                box-shadow: 0 0 14px {glow_c}, 0 10px 26px rgba(0,0,0,0.55);
+                border-color: {hex_c};
+            }}
+            50% {{
+                transform: translateY(-2px) scale(1.015);
+                box-shadow: 0 0 28px {glow_c}, 0 14px 32px rgba(0,0,0,0.65);
+                border-color: #ffffff;
+            }}
+        }}
+        .pp-toast-derecha {{
+            position: fixed;
+            top: 78px;
+            right: 22px;
+            width: 320px;
+            max-width: calc(100vw - 36px);
+            background: rgba(10, 15, 16, 0.97);
+            border: 2px solid {hex_c};
+            border-left: 7px solid {hex_c};
+            border-radius: 14px;
+            padding: 13px 15px;
+            z-index: 9999;
+            animation: ppPulseAlerta 1.25s ease-in-out infinite;
+        }}
+        .pp-toast-badge {{
+            display: inline-block;
+            font-size: 0.72rem;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            color: {hex_c};
+            background: {bg_c};
+            padding: 2px 8px;
+            border-radius: 999px;
+            margin-bottom: 6px;
+        }}
+        </style>
+        <div class="pp-toast-derecha">
+            <div class="pp-toast-badge">PERFECT POINT • {nv.upper()} • {aviso.get("hora", "")}</div>
+            <div style="font-weight:800; font-size:0.95rem; color:#ffffff;">{aviso.get("titulo", "")}</div>
+            <div style="font-size:0.84rem; color:#e2e8f0; margin-top:4px;">{aviso.get("cuerpo", "")}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
     )
 
 
@@ -277,6 +392,12 @@ def inicializar_estado_limpio_por_sesion():
 
     if "ancho_centro_pct" not in st.session_state:
         st.session_state.ancho_centro_pct = 56
+
+    if "animacion_entrada_pendiente" not in st.session_state:
+        st.session_state.animacion_entrada_pendiente = True
+
+    if "aviso_lateral_activo" not in st.session_state:
+        st.session_state.aviso_lateral_activo = None
 
 
 def autenticar_usuario_directo(correo_in, pass_in):
@@ -371,12 +492,12 @@ def aplicar_estilos_pre_app():
     background: linear-gradient(135deg, rgba(12, 22, 21, 0.96), rgba(10, 48, 43, 0.85));
     border: 1px solid rgba(16, 245, 210, 0.35);
     border-radius: 18px;
-    padding: 20px 24px;
+    padding: 24px 28px;
     margin-bottom: 24px;
     box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
 }
 .pp-brand-heading {
-    font-size: 2rem;
+    font-size: 2.3rem;
     font-weight: 900;
     letter-spacing: 1.5px;
     color: #ffffff;
@@ -385,7 +506,7 @@ def aplicar_estilos_pre_app():
 }
 .pp-brand-sub {
     color: #10f5d2;
-    font-size: 0.9rem;
+    font-size: 0.95rem;
     font-weight: 700;
     letter-spacing: 1.6px;
     text-transform: uppercase;
@@ -426,6 +547,36 @@ def aplicar_estilos_app_activa(tema, fondo_clave):
     btn_bg = "#0f766e" if es_claro else "#0b2d29"
     btn_bg_hover = "#0d9488" if es_claro else "#114740"
 
+    anim_css = """
+    @keyframes ppEntradaLogo {
+        0% { opacity: 0; transform: scale(0.72) rotate(-8deg); }
+        65% { opacity: 1; transform: scale(1.08) rotate(2deg); }
+        100% { opacity: 1; transform: scale(1) rotate(0deg); }
+    }
+    @keyframes ppEntradaTitulo {
+        0% { opacity: 0; transform: translateX(-22px); letter-spacing: 4px; }
+        70% { opacity: 1; transform: translateX(4px); }
+        100% { opacity: 1; transform: translateX(0); letter-spacing: 1px; }
+    }
+    .pp-anim-logo {
+        animation: ppEntradaLogo 0.95s cubic-bezier(0.22, 1, 0.36, 1) both;
+        transition: transform 0.25s ease;
+    }
+    .pp-anim-logo:hover {
+        transform: scale(1.07) rotate(2deg);
+    }
+    .pp-anim-titulo {
+        animation: ppEntradaTitulo 0.95s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    """ if st.session_state.get("animacion_entrada_pendiente", False) else """
+    .pp-anim-logo {
+        transition: transform 0.25s ease;
+    }
+    .pp-anim-logo:hover {
+        transform: scale(1.05);
+    }
+    """
+
     css = f"""<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 <style>
 [data-testid="stSidebar"] {{ display: none; }}
@@ -447,7 +598,7 @@ def aplicar_estilos_app_activa(tema, fondo_clave):
 .block-container {{
     position: relative;
     z-index: 1;
-    padding-top: 3.1rem;
+    padding-top: 2.9rem;
     padding-bottom: 2.5rem;
     max-width: 98% !important;
 }}
@@ -499,26 +650,6 @@ def aplicar_estilos_app_activa(tema, fondo_clave):
 }}
 .pp-user-pill i {{
     color: {acento};
-}}
-.pp-netflix-card {{
-    background: {bg_card};
-    border: 1px solid {borde_suave};
-    border-radius: 14px;
-    padding: 14px 16px;
-    margin-bottom: 10px;
-}}
-.pp-netflix-avatar {{
-    width: 44px;
-    height: 44px;
-    border-radius: 12px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    background: rgba(16, 245, 210, 0.14);
-    border: 1px solid {acento};
-    color: {acento};
-    font-size: 1.15rem;
-    flex-shrink: 0;
 }}
 .pp-holo-bubble {{
     background: linear-gradient(145deg, rgba(6, 24, 38, 0.96), rgba(9, 44, 56, 0.92));
@@ -580,6 +711,7 @@ def aplicar_estilos_app_activa(tema, fondo_clave):
     color: {texto_suave};
     margin-left: 21px;
 }}
+{anim_css}
 </style>
 <div id="pp-fondo-dinamico"></div>"""
     st.markdown(css, unsafe_allow_html=True)
@@ -589,14 +721,15 @@ def render_encabezado_grande():
     logo_b64 = img_a_base64("LOGO Y TARJETAS POINT GRID (1).png")
     logo_img = (
         f'<img src="data:image/png;base64,{logo_b64}" '
-        f'style="width:120px; height:120px; object-fit:contain; mix-blend-mode:screen;" '
+        f'class="pp-anim-logo" '
+        f'style="width:168px; height:168px; object-fit:contain; mix-blend-mode:screen;" '
         f'alt="Logo PERFECT POINT">'
         if logo_b64
         else ""
     )
-    html = f"""<div class="pp-hero-box" style="display:flex; align-items:center; gap:22px;">
+    html = f"""<div class="pp-hero-box" style="display:flex; align-items:center; gap:24px;">
 <div>{logo_img}</div>
-<div>
+<div class="pp-anim-titulo">
 <p class="pp-brand-heading">PERFECT POINT</p>
 <p class="pp-brand-sub">Point Grid Media Agency • Gestión de Marketing Multi-Marca</p>
 </div>
@@ -680,6 +813,7 @@ def render_portada_acceso_directo():
                             st.session_state.es_super_admin_plataforma = es_sa
                             st.session_state.beneficios_activos = list(usr_ok.get("beneficios", BENEFICIOS_DISPONIBLES))
                             st.session_state.ocultar_info_sensible = bool(usr_ok.get("ocultar_sensible", False))
+                            st.session_state.animacion_entrada_pendiente = True
                             es_nuevo_sin_guia = not bool(usr_ok.get("guia_vista", True))
                             st.session_state.guia_holo_3d_abierta = es_nuevo_sin_guia
                             st.session_state.paso_guia_3d = 0
@@ -749,6 +883,7 @@ def render_portada_acceso_directo():
                             st.session_state.es_super_admin_plataforma = False
                             st.session_state.beneficios_activos = list(BENEFICIOS_DISPONIBLES)
                             st.session_state.ocultar_info_sensible = False
+                            st.session_state.animacion_entrada_pendiente = True
                             st.session_state.guia_holo_3d_abierta = True
                             st.session_state.paso_guia_3d = 0
                             st.session_state.seccion_activa = FUNCIONES_BASE[0]
@@ -774,14 +909,15 @@ def render_titulo_centro_con_logo():
     logo_b64 = img_a_base64("LOGO Y TARJETAS POINT GRID (1).png")
     logo_img = (
         f'<img src="data:image/png;base64,{logo_b64}" '
-        f'style="width:46px; height:46px; object-fit:contain; mix-blend-mode:screen; vertical-align:middle;" '
+        f'class="pp-anim-logo" '
+        f'style="width:76px; height:76px; object-fit:contain; mix-blend-mode:screen; vertical-align:middle;" '
         f'alt="Logo PERFECT POINT">'
         if logo_b64
         else ""
     )
-    html = f"""<div style="display:flex; align-items:center; gap:12px; margin-bottom:4px;">
+    html = f"""<div style="display:flex; align-items:center; gap:16px; margin-bottom:6px;">
 {logo_img}
-<h2 style="margin:0; font-weight:900; letter-spacing:1px;">PERFECT POINT</h2>
+<h2 class="pp-anim-titulo" style="margin:0; font-size:2rem; font-weight:900; letter-spacing:1px;">PERFECT POINT</h2>
 </div>"""
     st.markdown(html, unsafe_allow_html=True)
 
@@ -832,10 +968,11 @@ def render_topbar_usuario_y_fondos():
         st.markdown(pill_html, unsafe_allow_html=True)
 
     with c_der:
-        s1, s2, s3, s4, s5, s6, s7 = st.columns([1.35, 0.85, 1.2, 0.95, 1.2, 1.0, 0.8])
+        s1, s2, s3, s4, s5, s6, s7 = st.columns([1.55, 0.85, 1.2, 0.95, 1.2, 1.0, 0.8])
         with s1:
+            st.caption("Ajusta tu espacio de trabajo")
             nuevo_ancho = st.slider(
-                "Ancho central (%)",
+                "Ajusta tu espacio de trabajo",
                 min_value=45,
                 max_value=85,
                 value=int(st.session_state.get("ancho_centro_pct", 56)),
@@ -891,6 +1028,15 @@ def render_topbar_usuario_y_fondos():
                 st.rerun()
 
 
+def _activar_marca_en_db(db, nombre_marca):
+    db["marca_activa"] = nombre_marca
+    st.session_state.marca_activa = nombre_marca
+    st.session_state.confirmar_borrar_marca = False
+    for k in ("presupuestos", "gastos", "contenidos", "parrilla", "eventos", "resultados", "archivos"):
+        db[k] = db["marcas"][nombre_marca][k]
+    guardar_json(DATOS_MARKETING_FILE, dict(db))
+
+
 def render_panel_izquierdo_config_y_marcas():
     asegurar_db_en_session()
     db = st.session_state.db
@@ -928,13 +1074,37 @@ def render_panel_izquierdo_config_y_marcas():
         key="sel_marca_activa_panel",
     )
     if marca_elegida != db.get("marca_activa"):
-        db["marca_activa"] = marca_elegida
-        st.session_state.marca_activa = marca_elegida
-        st.session_state.confirmar_borrar_marca = False
-        for k in estructura_marca_vacia():
-            db[k] = db["marcas"][marca_elegida][k]
-        guardar_json(DATOS_MARKETING_FILE, dict(db))
+        _activar_marca_en_db(db, marca_elegida)
         st.rerun()
+
+    logo_marca_actual = db["marcas"][marca_actual].get("logo_b64")
+    if logo_marca_actual:
+        st.markdown(
+            f'<div style="display:flex; align-items:center; gap:10px; margin:6px 0 10px 0;">'
+            f'<img src="data:image/png;base64,{logo_marca_actual}" style="width:44px; height:44px; object-fit:contain; border-radius:8px; border:1px solid rgba(16,245,210,0.4); background:#050808; padding:3px;" alt="Logo {marca_actual}">'
+            f'<span style="font-size:0.82rem; font-weight:700;">Logo de {marca_actual}</span>'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
+
+    with st.expander("🖼️ Editar logo de marca activa", expanded=False):
+        logo_edit_file = st.file_uploader(
+            "Subir nuevo logo (PNG/JPG)",
+            type=["png", "jpg", "jpeg", "webp"],
+            key=f"up_logo_edit_{marca_actual}",
+        )
+        if st.button("💾 Actualizar logo de marca", key="btn_guardar_logo_marca_act", use_container_width=True):
+            b64_nuevo = archivo_subido_a_base64(logo_edit_file)
+            if b64_nuevo:
+                db["marcas"][marca_actual]["logo_b64"] = b64_nuevo
+                guardar_json(DATOS_MARKETING_FILE, dict(db))
+                st.rerun()
+            else:
+                st.warning("Selecciona una imagen primero.")
+        if logo_marca_actual and st.button("🗑️ Quitar logo de marca", key="btn_quitar_logo_marca_act", use_container_width=True):
+            db["marcas"][marca_actual]["logo_b64"] = None
+            guardar_json(DATOS_MARKETING_FILE, dict(db))
+            st.rerun()
 
     if len(db["marcas"]) > 1:
         if st.button("🗑️ Borrar marca activa", key="btn_pedir_borrar_marca", use_container_width=True):
@@ -948,30 +1118,27 @@ def render_panel_izquierdo_config_y_marcas():
                 if st.button("✅ Sí, borrar", key="btn_confirmar_borrar_marca", use_container_width=True):
                     del db["marcas"][marca_actual]
                     restantes = list(db["marcas"].keys())
-                    nueva_act = restantes[0]
-                    db["marca_activa"] = nueva_act
-                    st.session_state.marca_activa = nueva_act
-                    st.session_state.confirmar_borrar_marca = False
-                    for k in estructura_marca_vacia():
-                        db[k] = db["marcas"][nueva_act][k]
-                    guardar_json(DATOS_MARKETING_FILE, dict(db))
+                    _activar_marca_en_db(db, restantes[0])
                     st.rerun()
             with bm2:
                 if st.button("❌ Cancelar", key="btn_cancelar_borrar_marca", use_container_width=True):
                     st.session_state.confirmar_borrar_marca = False
                     st.rerun()
 
+    st.divider()
     nueva_marca = st.text_input("Crear nueva marca:", key="input_nueva_marca")
+    logo_nueva_file = st.file_uploader(
+        "Logo de la nueva marca (opcional)",
+        type=["png", "jpg", "jpeg", "webp"],
+        key="up_logo_nueva_marca",
+    )
     if st.button("➕ Crear / Enlazar Marca", key="btn_guardar_marca", use_container_width=True):
         limpia = nueva_marca.strip()
         if limpia and limpia not in db["marcas"]:
-            db["marcas"][limpia] = estructura_marca_vacia()
-            db["marca_activa"] = limpia
-            st.session_state.marca_activa = limpia
-            st.session_state.confirmar_borrar_marca = False
-            for k in estructura_marca_vacia():
-                db[k] = db["marcas"][limpia][k]
-            guardar_json(DATOS_MARKETING_FILE, dict(db))
+            marca_obj = estructura_marca_vacia()
+            marca_obj["logo_b64"] = archivo_subido_a_base64(logo_nueva_file)
+            db["marcas"][limpia] = marca_obj
+            _activar_marca_en_db(db, limpia)
             st.rerun()
     st.markdown("</div>", unsafe_allow_html=True)
 
@@ -987,12 +1154,14 @@ def render_micro_alertas_en_pantalla():
     st.markdown('<div class="pp-panel-box">', unsafe_allow_html=True)
     st.markdown("### 🔔 Alertas y Recordatorios")
     if st.button("🔔 Activar / Probar notificación en PC", key="btn_test_notif_pc", use_container_width=True):
-        disparar_notificacion_pc(
+        emitir_alerta_sonora_y_notificacion(
             "PERFECT POINT • Recordatorios PC",
-            "Notificaciones activadas en este navegador para tu equipo.",
+            "Notificaciones y pulso de aviso activados en este equipo.",
+            "verde",
             f"test-notif-{datetime.now().strftime('%Y%m%d%H%M%S')}",
+            solicitar_permiso=True,
         )
-        st.toast("Solicitud de notificación enviada a tu PC.")
+        st.toast("Aviso activado: revisa permisos del navegador y el aviso lateral derecho.")
 
     with st.expander("➕ Programar / crear alerta", expanded=False):
         with st.form("form_alerta_programada", clear_on_submit=True):
@@ -1031,15 +1200,18 @@ def render_micro_alertas_en_pantalla():
                     activas.insert(0, nueva_alerta)
                     todas_alertas[id_cuenta]["activas"] = activas
                     guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
-                    disparar_notificacion_pc(
+                    emitir_alerta_sonora_y_notificacion(
                         f"PERFECT POINT • {cat}: {nueva_alerta['titulo']}",
                         f"{nueva_alerta['mensaje']} (Prog: {prog_dt})",
+                        nv,
                         f"created-{nueva_alerta['id']}",
+                        solicitar_permiso=True,
                     )
                     st.rerun()
 
     if st.button("🗑️ Borrar todo el historial", key="btn_borrar_todo_historial", use_container_width=True):
         todas_alertas[id_cuenta] = {"activas": [], "archivadas": []}
+        st.session_state.aviso_lateral_activo = None
         guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
         st.rerun()
 
@@ -1054,10 +1226,12 @@ def render_micro_alertas_en_pantalla():
             estado_prog = "En hora / Vencida" if es_vencida_o_ahora else "Programada"
 
             if es_vencida_o_ahora:
-                disparar_notificacion_pc(
+                emitir_alerta_sonora_y_notificacion(
                     f"PERFECT POINT • {a.get('categoria', 'Aviso')}: {a.get('titulo', '')}",
                     f"{a.get('mensaje', '')} • Creada por {a.get('creado_por', 'Usuario')}",
+                    nv,
                     f"due-{a.get('id', idx)}-{prog_str}",
+                    solicitar_permiso=False,
                 )
 
             alerta_html = f"""<div class="pp-alerta-card">
@@ -1079,6 +1253,8 @@ def render_micro_alertas_en_pantalla():
                     archivadas.insert(0, item)
                     todas_alertas[id_cuenta]["activas"] = activas
                     todas_alertas[id_cuenta]["archivadas"] = archivadas
+                    if st.session_state.get("aviso_lateral_activo", {}) and st.session_state["aviso_lateral_activo"].get("clave", "").endswith(str(a["id"])):
+                        st.session_state.aviso_lateral_activo = None
                     guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
                     st.rerun()
             with b_bor:
@@ -1133,8 +1309,17 @@ def render_centro_funciones():
     st.markdown('<div class="pp-panel-box">', unsafe_allow_html=True)
     render_titulo_centro_con_logo()
     marca_actual = st.session_state.db.get("marca_activa", "")
+    logo_marca_b64 = st.session_state.db.get("marcas", {}).get(marca_actual, {}).get("logo_b64")
     if marca_actual:
-        st.caption(f"Trabajando actualmente en: **{marca_actual}** • Función activa: **{st.session_state.seccion_activa}**")
+        badge_logo = (
+            f'<img src="data:image/png;base64,{logo_marca_b64}" style="width:24px; height:24px; object-fit:contain; border-radius:5px; vertical-align:middle; margin-right:6px;" alt="{marca_actual}">'
+            if logo_marca_b64
+            else ""
+        )
+        st.markdown(
+            f'<div style="font-size:0.88rem; margin-bottom:8px;">{badge_logo}Trabajando actualmente en: <b>{marca_actual}</b> • Función activa: <b>{st.session_state.seccion_activa}</b></div>',
+            unsafe_allow_html=True,
+        )
 
     secciones = obtener_secciones_usuario(
         st.session_state.usuario_activo,
@@ -1180,9 +1365,11 @@ def main():
     if not st.session_state.usuario_activo:
         aplicar_estilos_pre_app()
         render_portada_acceso_directo()
+        st.session_state.animacion_entrada_pendiente = False
         return
 
     aplicar_estilos_app_activa(st.session_state.tema_app, st.session_state.fondo_clave)
+    render_aviso_flotante_lateral_derecho()
     render_topbar_usuario_y_fondos()
     render_guia_holograma_3d()
 
@@ -1198,6 +1385,8 @@ def main():
         render_centro_funciones()
     with col_right:
         render_micro_alertas_en_pantalla()
+
+    st.session_state.animacion_entrada_pendiente = False
 
 
 if __name__ == "__main__":
