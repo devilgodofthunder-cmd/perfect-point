@@ -2,7 +2,7 @@ import base64
 import json
 import os
 import urllib.parse
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import streamlit as st
 import streamlit.components.v1 as components
 
@@ -151,6 +151,66 @@ def url_videollamada_equipo():
     codigo_raw = str(st.session_state.get("codigo_sala_equipo", "PP-EQUIPO-INTERNO")).strip() or "PP-EQUIPO-INTERNO"
     sala_slug = "".join(ch if ch.isalnum() or ch in ("-", "_") else "-" for ch in codigo_raw)
     return f"{VIDEOLLAMADA_BASE_URL}?sala={urllib.parse.quote(sala_slug)}"
+
+
+def _obtener_hora_local_actual():
+    offset_min = st.session_state.get("offset_minutos_local")
+    if isinstance(offset_min, (int, float)):
+        dt_utc = datetime.now(timezone.utc).replace(tzinfo=None)
+        return dt_utc - timedelta(minutes=int(offset_min))
+    return datetime.now()
+
+
+def _sincronizar_reloj_navegador():
+    if "offset_minutos_local" not in st.session_state:
+        st.session_state.offset_minutos_local = 360
+
+    components.html(
+        """
+        <script>
+        (function() {
+            const off = new Date().getTimezoneOffset();
+            const url = new URL(window.parent.location.href);
+            if (url.searchParams.get("pp_tz") !== String(off)) {
+                url.searchParams.set("pp_tz", String(off));
+                window.parent.history.replaceState({}, "", url.toString());
+            }
+        })();
+        </script>
+        """,
+        height=0,
+    )
+    if "pp_tz" in st.query_params:
+        try:
+            st.session_state.offset_minutos_local = int(st.query_params["pp_tz"])
+        except Exception:
+            pass
+
+
+def _a_formato_12h(dt_obj):
+    hora24 = dt_obj.hour
+    periodo = "PM" if hora24 >= 12 else "AM"
+    hora12 = hora24 % 12
+    if hora12 == 0:
+        hora12 = 12
+    return f"{hora12}:{dt_obj.minute:02d} {periodo}"
+
+
+def _construir_dt_desde_12h(fecha_prog, hora_12, minuto_sel, periodo_ampm):
+    h12 = int(hora_12) % 12
+    hora24 = h12 + 12 if periodo_ampm == "PM" else h12
+    return datetime.combine(fecha_prog, datetime.min.time()).replace(hour=hora24, minute=int(minuto_sel), second=0)
+
+
+def _formatear_prog_para_mostrar(alerta):
+    if alerta.get("programada_12h"):
+        return alerta["programada_12h"]
+    prog_raw = alerta.get("programada_para", alerta.get("fecha_creacion", ""))
+    try:
+        dt_p = datetime.strptime(prog_raw, "%Y-%m-%d %H:%M")
+        return f"{dt_p.strftime('%Y-%m-%d')} {_a_formato_12h(dt_p)}"
+    except Exception:
+        return prog_raw
 
 
 def asegurar_db_en_session():
@@ -309,7 +369,7 @@ def programar_disparo_futuro_en_navegador(alerta):
         dt_prog = datetime.strptime(prog_str, "%Y-%m-%d %H:%M")
     except Exception:
         return
-    delay_ms = int((dt_prog - datetime.now()).total_seconds() * 1000)
+    delay_ms = int((dt_prog - _obtener_hora_local_actual()).total_seconds() * 1000)
     if delay_ms <= 0 or delay_ms > 86400000:
         return
 
@@ -317,6 +377,7 @@ def programar_disparo_futuro_en_navegador(alerta):
     cuerpo = f"{alerta.get('mensaje', '')} • Destino: {alerta.get('destino_etiqueta', 'Equipo')}"
     safe_t = json.dumps(titulo)
     safe_b = json.dumps(cuerpo)
+    timer_key = "".join(ch if ch.isalnum() else "_" for ch in str(alerta.get("id", "x")))
 
     components.html(
         f"""
@@ -325,10 +386,10 @@ def programar_disparo_futuro_en_navegador(alerta):
             const delay = {delay_ms};
             const t = {safe_t};
             const b = {safe_b};
-            if (window.__ppTimer_{alerta.get('id', 'x').replace('-', '_')}) {{
-                clearTimeout(window.__ppTimer_{alerta.get('id', 'x').replace('-', '_')});
+            if (window.__ppTimer_{timer_key}) {{
+                clearTimeout(window.__ppTimer_{timer_key});
             }}
-            window.__ppTimer_{alerta.get('id', 'x').replace('-', '_')} = setTimeout(function() {{
+            window.__ppTimer_{timer_key} = setTimeout(function() {{
                 try {{
                     if ("Notification" in window && Notification.permission === "granted") {{
                         new Notification(t, {{ body: b, silent: false }});
@@ -349,9 +410,11 @@ def activar_aviso_en_hora(alerta, clave_unica, solicitar_permiso=False):
         return
     st.session_state.notificaciones_disparadas.append(clave_unica)
 
+    ahora_loc = _obtener_hora_local_actual()
     nv = alerta.get("nivel", "verde")
+    prog_12h = _formatear_prog_para_mostrar(alerta)
     titulo = f"PERFECT POINT • {alerta.get('categoria', 'Recordatorio')}: {alerta.get('titulo', '')}"
-    cuerpo = f"{alerta.get('mensaje', '')} • {alerta.get('destino_etiqueta', '')} (Prog: {alerta.get('programada_para', '')})"
+    cuerpo = f"{alerta.get('mensaje', '')} • {alerta.get('destino_etiqueta', '')} (Prog: {prog_12h})"
 
     st.session_state.aviso_lateral_activo = {
         "titulo": titulo,
@@ -359,7 +422,7 @@ def activar_aviso_en_hora(alerta, clave_unica, solicitar_permiso=False):
         "nivel": nv if nv in ("verde", "amarillo", "rojo") else "verde",
         "clave": clave_unica,
         "alerta_id": alerta.get("id"),
-        "hora": datetime.now().strftime("%H:%M:%S"),
+        "hora": _a_formato_12h(ahora_loc),
     }
     _reproducir_pulso_y_notificar_js(titulo, cuerpo, nv, solicitar_permiso=solicitar_permiso)
 
@@ -370,12 +433,13 @@ def _resolver_alerta_por_id(alerta_id, nota_resolucion=""):
     activas = todas_alertas[id_cuenta]["activas"]
     archivadas = todas_alertas[id_cuenta]["archivadas"]
     autor_actual = st.session_state.usuario_activo.get("nombre", "Usuario")
+    ahora_loc = _obtener_hora_local_actual()
 
     for i, item in enumerate(list(activas)):
         if item.get("id") == alerta_id:
             resuelta = activas.pop(i)
             resuelta["acuse_por"] = autor_actual
-            resuelta["acuse_fecha"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+            resuelta["acuse_fecha"] = f"{ahora_loc.strftime('%Y-%m-%d')} {_a_formato_12h(ahora_loc)}"
             resuelta["nota_resolucion"] = (nota_resolucion or "").strip() or "Resuelto"
             archivadas.insert(0, resuelta)
             todas_alertas[id_cuenta]["activas"] = activas
@@ -393,11 +457,14 @@ def _postergar_alerta_por_id(alerta_id, minutos=30):
     id_cuenta = st.session_state.id_cuenta_activa or "default"
     todas_alertas = obtener_alertas_cuenta(id_cuenta)
     activas = todas_alertas[id_cuenta]["activas"]
-    nueva_hora = (datetime.now() + timedelta(minutes=minutos)).strftime("%Y-%m-%d %H:%M")
+    dt_nueva = _obtener_hora_local_actual() + timedelta(minutes=minutos)
+    nueva_hora_24 = dt_nueva.strftime("%Y-%m-%d %H:%M")
+    nueva_hora_12 = f"{dt_nueva.strftime('%Y-%m-%d')} {_a_formato_12h(dt_nueva)}"
 
     for item in activas:
         if item.get("id") == alerta_id:
-            item["programada_para"] = nueva_hora
+            item["programada_para"] = nueva_hora_24
+            item["programada_12h"] = nueva_hora_12
             st.session_state.notificaciones_disparadas = [
                 k for k in st.session_state.get("notificaciones_disparadas", []) if str(alerta_id) not in str(k)
             ]
@@ -587,8 +654,9 @@ def obtener_cuenta_por_id(id_cuenta):
 
 def guardar_cuenta_actualizada(cuenta_mod):
     cuentas = cargar_json(REGISTRO_COMPRADORES_FILE, [])
+    ahora_loc = _obtener_hora_local_actual()
     cuenta_mod["usuarios_actuales"] = len(cuenta_mod.get("usuarios", []))
-    cuenta_mod["actualizado"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+    cuenta_mod["actualizado"] = f"{ahora_loc.strftime('%Y-%m-%d')} {_a_formato_12h(ahora_loc)}"
     nuevas = [c for c in cuentas if c.get("id_cuenta") != cuenta_mod.get("id_cuenta")]
     nuevas.append(cuenta_mod)
     guardar_json(REGISTRO_COMPRADORES_FILE, nuevas)
@@ -1045,7 +1113,7 @@ def render_portada_acceso_directo():
                                 "limite_usuarios": MAX_USUARIOS_PLAN_BASICO,
                                 "usuarios": [admin_perfil],
                                 "solicitudes_extra": [],
-                                "actualizado": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                                "actualizado": f"{_obtener_hora_local_actual().strftime('%Y-%m-%d')} {_a_formato_12h(_obtener_hora_local_actual())}",
                             }
                             cuentas_existentes.append(nueva_cuenta)
                             guardar_json(REGISTRO_COMPRADORES_FILE, cuentas_existentes)
@@ -1374,6 +1442,7 @@ def render_micro_alertas_en_pantalla():
     usuario_actual = st.session_state.usuario_activo or {}
     autor_actual = usuario_actual.get("nombre", "Usuario")
     integrantes = obtener_integrantes_cuenta(id_cuenta)
+    ahora_local = _obtener_hora_local_actual()
 
     st.markdown('<div class="pp-panel-box">', unsafe_allow_html=True)
     st.markdown("### 🔔 Alertas y Recordatorios")
@@ -1409,18 +1478,30 @@ def render_micro_alertas_en_pantalla():
             )
             tit = st.text_input("Título")
             msg = st.text_area("Mensaje", height=70)
-            c_f, c_h = st.columns(2)
+
+            sugerida = ahora_local + timedelta(minutes=2)
+            h24_sug = sugerida.hour
+            per_sug = "PM" if h24_sug >= 12 else "AM"
+            h12_sug = h24_sug % 12 or 12
+
+            c_f, c_h12, c_m, c_p = st.columns([1.45, 0.85, 0.85, 0.9], gap="small")
             with c_f:
-                fecha_prog = st.date_input("Fecha programada", value=datetime.now().date())
-            with c_h:
-                hora_base = (datetime.now() + timedelta(minutes=5)).time().replace(second=0, microsecond=0)
-                hora_prog = st.time_input("Hora programada", value=hora_base, step=60)
+                fecha_prog = st.date_input("Fecha", value=ahora_local.date())
+            with c_h12:
+                horas_12_lista = list(range(1, 13))
+                hora_12 = st.selectbox("Hora", horas_12_lista, index=horas_12_lista.index(h12_sug))
+            with c_m:
+                min_sel = st.selectbox("Min", list(range(0, 60)), index=sugerida.minute, format_func=lambda x: f"{x:02d}")
+            with c_p:
+                periodo_ampm = st.selectbox("AM/PM", ["AM", "PM"], index=0 if per_sug == "AM" else 1)
 
             if st.form_submit_button("Guardar recordatorio"):
                 if tit.strip() and msg.strip():
                     nv = sel_nivel[0]
                     cat = {"verde": "Recordatorio", "amarillo": "Aviso", "rojo": "Urgencia"}[nv]
-                    prog_dt = datetime.combine(fecha_prog, hora_prog).strftime("%Y-%m-%d %H:%M")
+                    dt_prog = _construir_dt_desde_12h(fecha_prog, hora_12, min_sel, periodo_ampm)
+                    prog_dt_24 = dt_prog.strftime("%Y-%m-%d %H:%M")
+                    prog_dt_12 = f"{dt_prog.strftime('%Y-%m-%d')} {_a_formato_12h(dt_prog)}"
 
                     if tipo_dest == "Para mí":
                         dest_tipo = "mi"
@@ -1446,8 +1527,9 @@ def render_micro_alertas_en_pantalla():
                         "destino_tipo": dest_tipo,
                         "destino_persona": dest_persona,
                         "destino_etiqueta": dest_etiqueta,
-                        "fecha_creacion": datetime.now().strftime("%Y-%m-%d %H:%M"),
-                        "programada_para": prog_dt,
+                        "fecha_creacion": f"{ahora_local.strftime('%Y-%m-%d')} {_a_formato_12h(ahora_local)}",
+                        "programada_para": prog_dt_24,
+                        "programada_12h": prog_dt_12,
                     }
                     activas_todas.insert(0, nueva_alerta)
                     todas_alertas[id_cuenta]["activas"] = activas_todas
@@ -1468,17 +1550,18 @@ def render_micro_alertas_en_pantalla():
     if not activas_visibles:
         st.caption("Sin recordatorios activos para tu perfil.")
     else:
-        ahora_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+        ahora_str_24 = ahora_local.strftime("%Y-%m-%d %H:%M")
         for idx, a in enumerate(activas_visibles):
             nv = a.get("nivel", "verde")
-            prog_str = a.get("programada_para", a.get("fecha_creacion", ""))
-            ya_llego_hora = prog_str <= ahora_str
+            prog_str_24 = a.get("programada_para", "")
+            prog_mostrar = _formatear_prog_para_mostrar(a)
+            ya_llego_hora = bool(prog_str_24) and prog_str_24 <= ahora_str_24
             estado_prog = "En hora" if ya_llego_hora else "Programado"
 
             if ya_llego_hora:
                 activar_aviso_en_hora(
                     a,
-                    f"due-{a.get('id', idx)}-{prog_str}",
+                    f"due-{a.get('id', idx)}-{prog_str_24}",
                     solicitar_permiso=False,
                 )
             else:
@@ -1490,7 +1573,7 @@ def render_micro_alertas_en_pantalla():
 <span>{a["categoria"]}: {a["titulo"]}</span>
 </div>
 <div class="pp-alerta-msg">{a["mensaje"]}</div>
-<div class="pp-alerta-meta"><b>{a.get("destino_etiqueta", "Equipo")}</b> • Por: <b>{a.get("creado_por", "Usuario")}</b> • Prog: {prog_str} ({estado_prog})</div>
+<div class="pp-alerta-meta"><b>{a.get("destino_etiqueta", "Equipo")}</b> • Por: <b>{a.get("creado_por", "Usuario")}</b> • Prog: {prog_mostrar} ({estado_prog})</div>
 </div>"""
             st.markdown(alerta_html, unsafe_allow_html=True)
 
@@ -1606,6 +1689,7 @@ def render_centro_funciones():
 
 def main():
     inicializar_estado_limpio_por_sesion()
+    _sincronizar_reloj_navegador()
     procesar_acciones_query_params()
 
     if not st.session_state.usuario_activo:
