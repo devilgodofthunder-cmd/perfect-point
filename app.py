@@ -23,6 +23,7 @@ MAX_USUARIOS_PLAN_BASICO = 3
 
 SOPORTE_WHATSAPP_NUMERO = "525667462837"
 SOPORTE_WHATSAPP_MENSAJE = "hola necesito soporte para perfet point"
+VIDEOLLAMADA_BASE_URL = "https://devilgodofthunder-cmd.github.io/perfectpoint-videollamadas/"
 
 SUPER_ADMIN_USUARIO = "Luis Gonzalez"
 SUPER_ADMIN_CORREO = "contacto@pointgridmx.com"
@@ -134,6 +135,12 @@ def guardar_json(ruta, data):
 def url_soporte_whatsapp():
     texto_codificado = urllib.parse.quote(SOPORTE_WHATSAPP_MENSAJE)
     return f"https://wa.me/{SOPORTE_WHATSAPP_NUMERO}?text={texto_codificado}"
+
+
+def url_videollamada_equipo():
+    codigo_raw = str(st.session_state.get("codigo_sala_equipo", "PP-EQUIPO-INTERNO")).strip() or "PP-EQUIPO-INTERNO"
+    sala_slug = "".join(ch if ch.isalnum() or ch in ("-", "_") else "-" for ch in codigo_raw)
+    return f"{VIDEOLLAMADA_BASE_URL}?sala={urllib.parse.quote(sala_slug)}"
 
 
 def asegurar_db_en_session():
@@ -264,6 +271,9 @@ def inicializar_estado_limpio_por_sesion():
 
     if "ocultar_info_sensible" not in st.session_state:
         st.session_state.ocultar_info_sensible = False
+
+    if "codigo_sala_equipo" not in st.session_state:
+        st.session_state.codigo_sala_equipo = "PP-EQUIPO-INTERNO"
 
 
 def autenticar_usuario_directo(correo_in, pass_in):
@@ -778,7 +788,7 @@ def render_barra_funciones_horizontal(secciones_permitidas):
 
 
 def render_topbar_usuario_y_fondos():
-    c_izq, c_der = st.columns([2.0, 3.8])
+    c_izq, c_der = st.columns([1.8, 4.4])
 
     with c_izq:
         u = st.session_state.usuario_activo
@@ -791,7 +801,7 @@ def render_topbar_usuario_y_fondos():
         st.markdown(pill_html, unsafe_allow_html=True)
 
     with c_der:
-        s1, s2, s3, s4, s5 = st.columns([0.95, 1.35, 1.05, 1.05, 0.9])
+        s1, s2, s3, s4, s5, s6 = st.columns([0.9, 1.25, 1.0, 1.25, 1.05, 0.85])
         with s1:
             nuevo_tema = st.selectbox(
                 "Modo",
@@ -822,8 +832,10 @@ def render_topbar_usuario_y_fondos():
                 st.session_state.paso_guia_3d = 0
                 st.rerun()
         with s4:
-            st.link_button("💬 Soporte WA", url_soporte_whatsapp(), use_container_width=True)
+            st.link_button("📹 Videollamada", url_videollamada_equipo(), use_container_width=True)
         with s5:
+            st.link_button("💬 Soporte WA", url_soporte_whatsapp(), use_container_width=True)
+        with s6:
             if st.button("Salir", use_container_width=True):
                 st.session_state.usuario_activo = None
                 st.session_state.id_cuenta_activa = None
