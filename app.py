@@ -301,7 +301,8 @@ def _resolver_alerta_por_id(alerta_id):
             todas_alertas[id_cuenta]["archivadas"] = archivadas
             guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
             break
-    st.session_state.aviso_lateral_activo = None
+    if st.session_state.get("aviso_lateral_activo", {}) and st.session_state["aviso_lateral_activo"].get("alerta_id") == alerta_id:
+        st.session_state.aviso_lateral_activo = None
 
 
 def _postergar_alerta_por_id(alerta_id, minutos=5):
@@ -320,7 +321,8 @@ def _postergar_alerta_por_id(alerta_id, minutos=5):
 
     todas_alertas[id_cuenta]["activas"] = activas
     guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
-    st.session_state.aviso_lateral_activo = None
+    if st.session_state.get("aviso_lateral_activo", {}) and st.session_state["aviso_lateral_activo"].get("alerta_id") == alerta_id:
+        st.session_state.aviso_lateral_activo = None
 
 
 def render_aviso_flotante_lateral_derecho():
@@ -335,6 +337,7 @@ def render_aviso_flotante_lateral_derecho():
         "rojo": ("#ef4444", "rgba(239, 68, 68, 0.25)", "rgba(239, 68, 68, 0.9)"),
     }
     hex_c, bg_c, glow_c = colores_nivel.get(nv, colores_nivel["verde"])
+    alerta_id = aviso.get("alerta_id")
 
     st.markdown(
         f"""
@@ -361,7 +364,7 @@ def render_aviso_flotante_lateral_derecho():
             border: 2px solid {hex_c};
             border-left: 7px solid {hex_c};
             border-radius: 14px;
-            padding: 13px 15px 46px 15px;
+            padding: 13px 15px;
             z-index: 9998;
             animation: ppPulseAlerta 1.25s ease-in-out infinite;
         }}
@@ -377,41 +380,55 @@ def render_aviso_flotante_lateral_derecho():
             border-radius: 999px;
             margin-bottom: 6px;
         }}
-        .pp-toast-acciones-fijas {{
-            position: fixed;
-            bottom: 32px;
-            right: 34px;
-            width: 310px;
-            z-index: 9999;
+        .pp-toast-link-row {{
+            display: flex;
+            gap: 8px;
+            margin-top: 10px;
+        }}
+        .pp-toast-btn-link {{
+            flex: 1;
+            text-align: center;
+            text-decoration: none !important;
+            background: #0b2d29;
+            color: #ffffff !important;
+            border: 1px solid {hex_c};
+            border-radius: 8px;
+            padding: 6px 8px;
+            font-size: 0.78rem;
+            font-weight: 700;
         }}
         </style>
         <div class="pp-toast-derecha">
             <div class="pp-toast-badge">PERFECT POINT • {nv.upper()} • {aviso.get("hora", "")}</div>
             <div style="font-weight:800; font-size:0.95rem; color:#ffffff;">{aviso.get("titulo", "")}</div>
             <div style="font-size:0.84rem; color:#e2e8f0; margin-top:4px;">{aviso.get("cuerpo", "")}</div>
+            <div class="pp-toast-link-row">
+                <a class="pp-toast-btn-link" href="?pp_accion=resolver&pp_aid={urllib.parse.quote(str(alerta_id or ''))}" target="_self">✅ Resolver</a>
+                <a class="pp-toast-btn-link" href="?pp_accion=postergar&pp_aid={urllib.parse.quote(str(alerta_id or ''))}" target="_self">⏱️ Postergar</a>
+            </div>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
-    alerta_id = aviso.get("alerta_id")
-    st.markdown('<div class="pp-toast-acciones-fijas">', unsafe_allow_html=True)
-    c_res, c_pos = st.columns(2, gap="small")
-    with c_res:
-        if st.button("✅ Resolver", key="btn_toast_resolver", use_container_width=True):
-            if alerta_id:
-                _resolver_alerta_por_id(alerta_id)
-            else:
-                st.session_state.aviso_lateral_activo = None
-            st.rerun()
-    with c_pos:
-        if st.button("⏱️ Postergar", key="btn_toast_postergar", use_container_width=True):
-            if alerta_id:
-                _postergar_alerta_por_id(alerta_id, minutos=5)
-            else:
-                st.session_state.aviso_lateral_activo = None
-            st.rerun()
-    st.markdown("</div>", unsafe_allow_html=True)
+
+def procesar_acciones_query_params():
+    accion = st.query_params.get("pp_accion")
+    aid = st.query_params.get("pp_aid")
+    if accion == "resolver":
+        if aid:
+            _resolver_alerta_por_id(aid)
+        else:
+            st.session_state.aviso_lateral_activo = None
+        st.query_params.clear()
+        st.rerun()
+    elif accion == "postergar":
+        if aid:
+            _postergar_alerta_por_id(aid, minutos=5)
+        else:
+            st.session_state.aviso_lateral_activo = None
+        st.query_params.clear()
+        st.rerun()
 
 
 def inicializar_estado_limpio_por_sesion():
@@ -677,10 +694,10 @@ def aplicar_estilos_app_activa(tema, fondo_clave):
     border-radius: 10px !important;
     font-weight: 700 !important;
     opacity: 1 !important;
-    min-height: 44px !important;
-    padding: 8px 12px !important;
+    min-height: 40px !important;
+    padding: 6px 10px !important;
     white-space: normal !important;
-    line-height: 1.25 !important;
+    line-height: 1.2 !important;
 }}
 .stButton > button *,
 .stFormSubmitButton > button *,
@@ -702,20 +719,18 @@ def aplicar_estilos_app_activa(tema, fondo_clave):
     margin-bottom: 14px;
     box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
 }}
-.pp-slider-frame {{
-    background: {bg_card};
-    border: 1px solid {acento};
-    border-radius: 12px;
-    padding: 6px 12px 2px 12px;
-    text-align: center;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+div[data-testid="stVerticalBlockBorderWrapper"] {{
+    background: {bg_card} !important;
+    border: 1px solid {acento} !important;
+    border-radius: 12px !important;
+    padding: 6px 10px 4px 10px !important;
 }}
-.pp-slider-frame-title {{
-    font-size: 0.75rem;
+.pp-slider-label {{
+    font-size: 0.76rem;
     font-weight: 800;
     color: {texto_principal};
-    letter-spacing: 0.4px;
-    margin-bottom: 2px;
+    text-align: center;
+    margin-bottom: -8px;
 }}
 .pp-user-pill {{
     display: inline-flex;
@@ -753,7 +768,7 @@ def aplicar_estilos_app_activa(tema, fondo_clave):
     border: 1px solid {borde_suave};
     border-radius: 14px;
     padding: 13px 15px;
-    margin-bottom: 10px;
+    margin-bottom: 8px;
 }}
 .pp-alerta-header {{
     display: flex;
@@ -1049,25 +1064,22 @@ def render_topbar_usuario_y_fondos():
         st.markdown(pill_html, unsafe_allow_html=True)
 
     with c_der:
-        s1, s2, s3, s4, s5, s6, s7 = st.columns([1.85, 0.85, 1.15, 0.95, 1.15, 1.0, 0.75], gap="small")
+        s1, s2, s3, s4, s5, s6, s7 = st.columns([1.9, 0.85, 1.15, 0.95, 1.15, 1.0, 0.75], gap="small")
         with s1:
-            st.markdown(
-                '<div class="pp-slider-frame"><div class="pp-slider-frame-title">Ajusta tu espacio de trabajo</div>',
-                unsafe_allow_html=True,
-            )
-            nuevo_ancho = st.slider(
-                "Ajusta tu espacio de trabajo",
-                min_value=45,
-                max_value=85,
-                value=int(st.session_state.get("ancho_centro_pct", 56)),
-                step=1,
-                key="slider_ancho_centro_manual",
-                label_visibility="collapsed",
-                help="Arrastra para ajustar manualmente el ancho del espacio central",
-            )
-            st.markdown("</div>", unsafe_allow_html=True)
-            if nuevo_ancho != st.session_state.get("ancho_centro_pct", 56):
-                st.session_state.ancho_centro_pct = nuevo_ancho
+            with st.container(border=True):
+                st.markdown('<div class="pp-slider-label">Ajusta tu espacio de trabajo</div>', unsafe_allow_html=True)
+                nuevo_ancho = st.slider(
+                    "Ajusta tu espacio de trabajo",
+                    min_value=45,
+                    max_value=85,
+                    value=int(st.session_state.get("ancho_centro_pct", 56)),
+                    step=1,
+                    key="slider_ancho_centro_manual",
+                    label_visibility="collapsed",
+                    help="Arrastra para ajustar manualmente el ancho del espacio central",
+                )
+                if nuevo_ancho != st.session_state.get("ancho_centro_pct", 56):
+                    st.session_state.ancho_centro_pct = nuevo_ancho
         with s2:
             nuevo_tema = st.selectbox(
                 "Modo",
@@ -1335,25 +1347,21 @@ def render_micro_alertas_en_pantalla():
 </div>"""
             st.markdown(alerta_html, unsafe_allow_html=True)
 
-            b_arch, b_bor = st.columns(2)
-            with b_arch:
-                if st.button("Acuse / Archivar", key=f"arch_alerta_{a['id']}_{idx}", use_container_width=True):
+            b_res, b_pos = st.columns(2, gap="small")
+            with b_res:
+                if st.button("✅ Resolver", key=f"res_alerta_{a['id']}_{idx}", use_container_width=True):
                     _resolver_alerta_por_id(a["id"])
                     st.rerun()
-            with b_bor:
-                if st.button("Borrar", key=f"bor_alerta_{a['id']}_{idx}", use_container_width=True):
-                    activas.pop(idx)
-                    todas_alertas[id_cuenta]["activas"] = activas
-                    if st.session_state.get("aviso_lateral_activo", {}) and st.session_state["aviso_lateral_activo"].get("alerta_id") == a["id"]:
-                        st.session_state.aviso_lateral_activo = None
-                    guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
+            with b_pos:
+                if st.button("⏱️ Postergar", key=f"pos_alerta_{a['id']}_{idx}", use_container_width=True):
+                    _postergar_alerta_por_id(a["id"], minutos=5)
                     st.rerun()
 
     if archivadas:
-        with st.expander(f"📥 Archivadas / Acuses ({len(archivadas)})", expanded=False):
+        with st.expander(f"📥 Archivadas / Resueltas ({len(archivadas)})", expanded=False):
             for idx_ar, ar in enumerate(list(archivadas)):
                 st.markdown(
-                    f"**{ar.get('titulo', '')}** — Acuse por *{ar.get('acuse_por', '')}* ({ar.get('acuse_fecha', '')})"
+                    f"**{ar.get('titulo', '')}** — Resuelta por *{ar.get('acuse_por', '')}* ({ar.get('acuse_fecha', '')})"
                 )
                 if st.button("Eliminar del archivo", key=f"del_arch_{ar['id']}_{idx_ar}"):
                     archivadas.pop(idx_ar)
@@ -1446,6 +1454,7 @@ def render_centro_funciones():
 
 def main():
     inicializar_estado_limpio_por_sesion()
+    procesar_acciones_query_params()
 
     if not st.session_state.usuario_activo:
         aplicar_estilos_pre_app()
