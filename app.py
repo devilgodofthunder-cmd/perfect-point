@@ -275,8 +275,8 @@ def inicializar_estado_limpio_por_sesion():
     if "codigo_sala_equipo" not in st.session_state:
         st.session_state.codigo_sala_equipo = "PP-EQUIPO-INTERNO"
 
-    if "espacio_horizontal_activo" not in st.session_state:
-        st.session_state.espacio_horizontal_activo = False
+    if "ancho_centro_pct" not in st.session_state:
+        st.session_state.ancho_centro_pct = 56
 
 
 def autenticar_usuario_directo(correo_in, pass_in):
@@ -460,7 +460,7 @@ def aplicar_estilos_app_activa(tema, fondo_clave):
     border-radius: 10px !important;
     font-weight: 700 !important;
     opacity: 1 !important;
-    min-height: 42px !important;
+    min-height: 44px !important;
     padding: 8px 12px !important;
     white-space: normal !important;
     line-height: 1.25 !important;
@@ -819,7 +819,7 @@ def render_barra_funciones_horizontal(secciones_permitidas):
 
 
 def render_topbar_usuario_y_fondos():
-    c_izq, c_der = st.columns([1.8, 4.4])
+    c_izq, c_der = st.columns([1.6, 4.8])
 
     with c_izq:
         u = st.session_state.usuario_activo
@@ -832,8 +832,21 @@ def render_topbar_usuario_y_fondos():
         st.markdown(pill_html, unsafe_allow_html=True)
 
     with c_der:
-        s1, s2, s3, s4, s5, s6 = st.columns([0.9, 1.25, 1.0, 1.25, 1.05, 0.85])
+        s1, s2, s3, s4, s5, s6, s7 = st.columns([1.35, 0.85, 1.2, 0.95, 1.2, 1.0, 0.8])
         with s1:
+            nuevo_ancho = st.slider(
+                "Ancho central (%)",
+                min_value=45,
+                max_value=85,
+                value=int(st.session_state.get("ancho_centro_pct", 56)),
+                step=1,
+                key="slider_ancho_centro_manual",
+                label_visibility="collapsed",
+                help="Arrastra para ajustar manualmente el ancho del espacio central",
+            )
+            if nuevo_ancho != st.session_state.get("ancho_centro_pct", 56):
+                st.session_state.ancho_centro_pct = nuevo_ancho
+        with s2:
             nuevo_tema = st.selectbox(
                 "Modo",
                 ["oscuro", "claro"],
@@ -844,7 +857,7 @@ def render_topbar_usuario_y_fondos():
             if nuevo_tema != st.session_state.tema_app:
                 st.session_state.tema_app = nuevo_tema
                 st.rerun()
-        with s2:
+        with s3:
             fondos = ["Negro sólido", "pp negro.jpg", "pp blanco.jpg", "pp verde.jpg"]
             idx_f = fondos.index(st.session_state.fondo_clave) if st.session_state.fondo_clave in fondos else 0
             nuevo_fondo = st.selectbox(
@@ -857,16 +870,16 @@ def render_topbar_usuario_y_fondos():
             if nuevo_fondo != st.session_state.fondo_clave:
                 st.session_state.fondo_clave = nuevo_fondo
                 st.rerun()
-        with s3:
+        with s4:
             if st.button("✨ Guía 3D", key="btn_toggle_guia_3d", use_container_width=True):
                 st.session_state.guia_holo_3d_abierta = not st.session_state.guia_holo_3d_abierta
                 st.session_state.paso_guia_3d = 0
                 st.rerun()
-        with s4:
-            st.link_button("📹 Videollamada", url_videollamada_equipo(), use_container_width=True)
         with s5:
-            st.link_button("💬 Soporte WA", url_soporte_whatsapp(), use_container_width=True)
+            st.link_button("📹 Videollamada", url_videollamada_equipo(), use_container_width=True)
         with s6:
+            st.link_button("💬 Soporte WA", url_soporte_whatsapp(), use_container_width=True)
+        with s7:
             if st.button("Salir", use_container_width=True):
                 st.session_state.usuario_activo = None
                 st.session_state.id_cuenta_activa = None
@@ -1161,15 +1174,6 @@ def render_centro_funciones():
     st.markdown("</div>", unsafe_allow_html=True)
 
 
-def render_divisor_horizontal_entre_paneles():
-    expandido = bool(st.session_state.espacio_horizontal_activo)
-    texto_btn = "⇤ Contraer" if expandido else "↔ Expandir"
-    ayuda_btn = "Volver a vista de 3 paneles (API, Funciones y Recordatorios)" if expandido else "Desplegar espacio de manera horizontal"
-    if st.button(texto_btn, key="btn_toggle_espacio_horizontal", help=ayuda_btn, use_container_width=True):
-        st.session_state.espacio_horizontal_activo = not expandido
-        st.rerun()
-
-
 def main():
     inicializar_estado_limpio_por_sesion()
 
@@ -1182,27 +1186,18 @@ def main():
     render_topbar_usuario_y_fondos()
     render_guia_holograma_3d()
 
-    if st.session_state.espacio_horizontal_activo:
-        col_toggle, col_wide = st.columns([0.14, 1.86], gap="small")
-        with col_toggle:
-            render_divisor_horizontal_entre_paneles()
-        with col_wide:
-            render_centro_funciones()
-    else:
-        col_left, col_div1, col_center, col_div2, col_right = st.columns(
-            [1.05, 0.14, 2.95, 0.14, 1.15],
-            gap="small",
-        )
-        with col_left:
-            render_panel_izquierdo_config_y_marcas()
-        with col_div1:
-            render_divisor_horizontal_entre_paneles()
-        with col_center:
-            render_centro_funciones()
-        with col_div2:
-            render_divisor_horizontal_entre_paneles()
-        with col_right:
-            render_micro_alertas_en_pantalla()
+    centro_pct = max(45, min(85, int(st.session_state.get("ancho_centro_pct", 56))))
+    restante_pct = max(15, 100 - centro_pct)
+    lado_pct = max(7.5, restante_pct / 2.0)
+
+    col_left, col_center, col_right = st.columns([lado_pct, float(centro_pct), lado_pct], gap="small")
+
+    with col_left:
+        render_panel_izquierdo_config_y_marcas()
+    with col_center:
+        render_centro_funciones()
+    with col_right:
+        render_micro_alertas_en_pantalla()
 
 
 if __name__ == "__main__":
