@@ -147,10 +147,86 @@ def url_soporte_whatsapp():
     return f"https://wa.me/{SOPORTE_WHATSAPP_NUMERO}?text={texto_codificado}"
 
 
+def _obtener_correos_exclusivos_equipo(id_cuenta):
+    if not id_cuenta or id_cuenta == "super-admin-global":
+        return "Equipo Interno", []
+
+    cuentas = cargar_json(REGISTRO_COMPRADORES_FILE, [])
+    cuenta = next((c for c in cuentas if c.get("id_cuenta") == id_cuenta), None)
+    if not cuenta:
+        return "Equipo", []
+
+    nombre_equipo = cuenta.get("admin_nombre") or id_cuenta
+    correos = []
+
+    for u in cuenta.get("usuarios", []):
+        cor = str(u.get("correo", "")).strip()
+        if cor and cor.lower() != SUPER_ADMIN_CORREO.lower() and cor not in correos:
+            correos.append(cor)
+
+    admin_cor = str(cuenta.get("admin_correo", "")).strip()
+    if admin_cor and admin_cor.lower() != SUPER_ADMIN_CORREO.lower() and admin_cor not in correos:
+        correos.append(admin_cor)
+
+    return nombre_equipo, correos
+
+
 def url_videollamada_equipo():
     codigo_raw = str(st.session_state.get("codigo_sala_equipo", "PP-EQUIPO-INTERNO")).strip() or "PP-EQUIPO-INTERNO"
     sala_slug = "".join(ch if ch.isalnum() or ch in ("-", "_") else "-" for ch in codigo_raw)
-    return f"{VIDEOLLAMADA_BASE_URL}?sala={urllib.parse.quote(sala_slug)}"
+    id_cuenta = st.session_state.get("id_cuenta_activa") or "default"
+    nombre_equipo, correos_equipo = _obtener_correos_exclusivos_equipo(id_cuenta)
+    participante = (st.session_state.get("usuario_activo") or {}).get("nombre", "Integrante")
+
+    query = {
+        "sala": sala_slug,
+        "equipo": nombre_equipo,
+        "usuario": participante,
+        "correos": ",".join(correos_equipo),
+    }
+    return f"{VIDEOLLAMADA_BASE_URL}?{urllib.parse.urlencode(query)}"
+
+
+def invitar_y_construir_url_videollamada():
+    """Envía una notificación dirigida únicamente al equipo de la cuenta activa y devuelve la URL de la sala."""
+    id_cuenta = st.session_state.get("id_cuenta_activa") or "default"
+    usuario_actual = st.session_state.get("usuario_activo") or {}
+    autor = usuario_actual.get("nombre", "Integrante")
+    ahora_loc = _obtener_hora_local_actual()
+
+    codigo_raw = str(st.session_state.get("codigo_sala_equipo", "PP-EQUIPO-INTERNO")).strip() or "PP-EQUIPO-INTERNO"
+    sala_slug = "".join(ch if ch.isalnum() or ch in ("-", "_") else "-" for ch in codigo_raw)
+    room_url = url_videollamada_equipo()
+
+    todas_alertas = obtener_alertas_cuenta(id_cuenta)
+    alerta_id = f"vid-{int(datetime.now().timestamp() * 1000)}"
+    nueva_alerta = {
+        "id": alerta_id,
+        "nivel": "amarillo",
+        "categoria": "Aviso",
+        "titulo": f"Videollamada de equipo • Sala {sala_slug}",
+        "mensaje": f"{autor} convocó al equipo a unirse a la videollamada: {room_url}",
+        "creado_por": autor,
+        "destino_tipo": "equipo",
+        "destino_persona": "",
+        "destino_etiqueta": "Para todo el equipo",
+        "fecha_creacion": f"{ahora_loc.strftime('%Y-%m-%d')} {_a_formato_12h(ahora_loc)}",
+        "programada_para": ahora_loc.strftime("%Y-%m-%d %H:%M"),
+        "programada_12h": f"{ahora_loc.strftime('%Y-%m-%d')} {_a_formato_12h(ahora_loc)}",
+    }
+
+    todas_alertas[id_cuenta]["activas"].insert(0, nueva_alerta)
+    guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
+    st.session_state.notificaciones_disparadas = [
+        k for k in st.session_state.get("notificaciones_disparadas", []) if alerta_id not in str(k)
+    ]
+    st.session_state.modal_alerta_abierto_id = alerta_id
+    st.session_state.aviso_videollamada_activa = {
+        "sala": sala_slug,
+        "url": room_url,
+        "autor": autor,
+    }
+    return room_url
 
 
 def _obtener_hora_local_actual():
@@ -159,54 +235,6 @@ def _obtener_hora_local_actual():
         dt_utc = datetime.now(timezone.utc).replace(tzinfo=None)
         return dt_utc - timedelta(minutes=int(offset_min))
     return datetime.now()
-
-
-def _sincronizar_reloj_y_permiso_notificaciones():
-    if "offset_minutos_local" not in st.session_state:
-        st.session_state.offset_minutos_local = 360
-
-    components.html(
-        """
-        <script>
-        (function() {
-            const off = new Date().getTimezoneOffset();
-            const perm = ("Notification" in window) ? Notification.permission : "unsupported";
-            const url = new URL(window.parent.location.href);
-            let changed = false;
-            if (url.searchParams.get("pp_tz") !== String(off)) {
-                url.searchParams.set("pp_tz", String(off));
-                changed = true;
-            }
-            if (url.searchParams.get("pp_np") !== String(perm)) {
-                url.searchParams.set("pp_np", String(perm));
-                changed = true;
-            }
-            if (changed) {
-                window.parent.history.replaceState({}, "", url.toString());
-            }
-            if ("Notification" in window && Notification.permission === "default") {
-                try {
-                    Notification.requestPermission().then(function(res) {
-                        const u2 = new URL(window.parent.location.href);
-                        if (u2.searchParams.get("pp_np") !== String(res)) {
-                            u2.searchParams.set("pp_np", String(res));
-                            window.parent.history.replaceState({}, "", u2.toString());
-                        }
-                    });
-                } catch (e) {}
-            }
-        })();
-        </script>
-        """,
-        height=0,
-    )
-    if "pp_tz" in st.query_params:
-        try:
-            st.session_state.offset_minutos_local = int(st.query_params["pp_tz"])
-        except Exception:
-            pass
-    if "pp_np" in st.query_params:
-        st.session_state.estado_permiso_notif = str(st.query_params["pp_np"])
 
 
 def _a_formato_12h(dt_obj):
@@ -233,6 +261,15 @@ def _formatear_prog_para_mostrar(alerta):
         return f"{dt_p.strftime('%Y-%m-%d')} {_a_formato_12h(dt_p)}"
     except Exception:
         return prog_raw
+
+
+def _parsear_dt_programada(prog_str):
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+        try:
+            return datetime.strptime(prog_str, fmt)
+        except Exception:
+            continue
+    return None
 
 
 def asegurar_db_en_session():
@@ -325,138 +362,146 @@ def alerta_visible_para_usuario(alerta, usuario_actual):
     return True
 
 
-def _disparar_notificacion_y_pulso_js(titulo, cuerpo, nivel, solicitar_permiso=False):
-    safe_title = json.dumps(titulo)
-    safe_body = json.dumps(cuerpo)
-    safe_nivel = json.dumps(nivel)
-    req_perm_js = "true" if solicitar_permiso else "false"
+def _sincronizar_motor_notificaciones_en_parent(activas_visibles, solicitar_permiso=False):
+    if "offset_minutos_local" not in st.session_state:
+        st.session_state.offset_minutos_local = 360
+
+    if "pp_tz" in st.query_params:
+        try:
+            st.session_state.offset_minutos_local = int(st.query_params["pp_tz"])
+        except Exception:
+            pass
+    if "pp_np" in st.query_params:
+        st.session_state.estado_permiso_notif = str(st.query_params["pp_np"])
+
+    ahora_loc = _obtener_hora_local_actual()
+    payload_alertas = []
+    for a in activas_visibles:
+        dt_p = _parsear_dt_programada(a.get("programada_para", ""))
+        if not dt_p:
+            continue
+        diff_ms = int((dt_p - ahora_loc).total_seconds() * 1000)
+        payload_alertas.append(
+            {
+                "id": str(a.get("id", "")),
+                "prog_key": f"{a.get('id', '')}_{a.get('programada_para', '')}",
+                "titulo": f"PERFECT POINT • {a.get('categoria', 'Recordatorio')}: {a.get('titulo', '')}",
+                "cuerpo": f"{a.get('mensaje', '')} • {a.get('destino_etiqueta', 'Equipo')} ({_formatear_prog_para_mostrar(a)})",
+                "nivel": a.get("nivel", "verde"),
+                "delay_ms": diff_ms,
+            }
+        )
+
+    safe_alertas_json = json.dumps(payload_alertas)
+    force_req_js = "true" if solicitar_permiso else "false"
 
     components.html(
         f"""
         <script>
         (function() {{
-            const t = {safe_title};
-            const b = {safe_body};
-            const nv = {safe_nivel};
-            const forceReq = {req_perm_js};
+            const parentWin = window.parent;
+            const alertas = {safe_alertas_json};
+            const forceReq = {force_req_js};
 
-            function playPulse() {{
+            function syncUrlParams() {{
                 try {{
-                    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                    const off = new Date().getTimezoneOffset();
+                    const perm = ("Notification" in parentWin) ? parentWin.Notification.permission : "unsupported";
+                    const url = new URL(parentWin.location.href);
+                    let changed = false;
+                    if (url.searchParams.get("pp_tz") !== String(off)) {{
+                        url.searchParams.set("pp_tz", String(off));
+                        changed = true;
+                    }}
+                    if (url.searchParams.get("pp_np") !== String(perm)) {{
+                        url.searchParams.set("pp_np", String(perm));
+                        changed = true;
+                    }}
+                    if (changed) {{
+                        parentWin.history.replaceState({{}}, "", url.toString());
+                    }}
+                }} catch (e) {{}}
+            }}
+
+            function playChime(nivel) {{
+                try {{
+                    const AudioCtx = parentWin.AudioContext || parentWin.webkitAudioContext;
                     if (!AudioCtx) return;
                     const ctx = new AudioCtx();
                     const osc = ctx.createOscillator();
                     const gain = ctx.createGain();
                     osc.type = "sine";
-                    const baseFreq = nv === "rojo" ? 740 : (nv === "amarillo" ? 620 : 520);
+                    const baseFreq = nivel === "rojo" ? 740 : (nivel === "amarillo" ? 620 : 520);
                     osc.frequency.setValueAtTime(baseFreq, ctx.currentTime);
-                    osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.25, ctx.currentTime + 0.14);
-
+                    osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.25, ctx.currentTime + 0.16);
                     gain.gain.setValueAtTime(0.001, ctx.currentTime);
-                    gain.gain.exponentialRampToValueAtTime(0.045, ctx.currentTime + 0.03);
-                    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.28);
-
+                    gain.gain.exponentialRampToValueAtTime(0.05, ctx.currentTime + 0.03);
+                    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.30);
                     osc.connect(gain);
                     gain.connect(ctx.destination);
                     osc.start();
-                    osc.stop(ctx.currentTime + 0.29);
+                    osc.stop(ctx.currentTime + 0.31);
                 }} catch (e) {{}}
             }}
 
-            function updatePermParam(perm) {{
+            function fireSystemNotification(item) {{
                 try {{
-                    const u = new URL(window.parent.location.href);
-                    u.searchParams.set("pp_np", String(perm));
-                    window.parent.history.replaceState({{}}, "", u.toString());
-                }} catch (e) {{}}
-            }}
-
-            function sendNativeNotif() {{
-                if (!("Notification" in window)) return;
-                updatePermParam(Notification.permission);
-                if (Notification.permission === "granted") {{
-                    new Notification(t, {{ body: b, silent: false }});
-                }} else if (forceReq && Notification.permission !== "denied") {{
-                    Notification.requestPermission().then(function(perm) {{
-                        updatePermParam(perm);
-                        if (perm === "granted") {{
-                            new Notification(t, {{ body: b, silent: false }});
-                        }}
-                    }});
-                }}
-            }}
-
-            playPulse();
-            sendNativeNotif();
-        }})();
-        </script>
-        """,
-        height=0,
-    )
-
-
-def programar_disparo_futuro_en_navegador(alerta):
-    prog_str = alerta.get("programada_para", "")
-    try:
-        dt_prog = datetime.strptime(prog_str, "%Y-%m-%d %H:%M")
-    except Exception:
-        return
-    delay_ms = int((dt_prog - _obtener_hora_local_actual()).total_seconds() * 1000)
-    if delay_ms <= 0 or delay_ms > 86400000:
-        return
-
-    titulo = f"PERFECT POINT • {alerta.get('categoria', 'Recordatorio')}: {alerta.get('titulo', '')}"
-    cuerpo = f"{alerta.get('mensaje', '')} • Destino: {alerta.get('destino_etiqueta', 'Equipo')}"
-    safe_t = json.dumps(titulo)
-    safe_b = json.dumps(cuerpo)
-    timer_key = "".join(ch if ch.isalnum() else "_" for ch in str(alerta.get("id", "x")))
-
-    components.html(
-        f"""
-        <script>
-        (function() {{
-            const delay = {delay_ms};
-            const t = {safe_t};
-            const b = {safe_b};
-            if (window.__ppTimer_{timer_key}) {{
-                clearTimeout(window.__ppTimer_{timer_key});
-            }}
-            window.__ppTimer_{timer_key} = setTimeout(function() {{
-                try {{
-                    if ("Notification" in window && Notification.permission === "granted") {{
-                        new Notification(t, {{ body: b, silent: false }});
+                    parentWin.__ppNotifFired = parentWin.__ppNotifFired || {{}};
+                    if (parentWin.__ppNotifFired[item.prog_key]) return;
+                    parentWin.__ppNotifFired[item.prog_key] = true;
+                    playChime(item.nivel);
+                    if ("Notification" in parentWin && parentWin.Notification.permission === "granted") {{
+                        const n = new parentWin.Notification(item.titulo, {{
+                            body: item.cuerpo,
+                            tag: item.prog_key,
+                            requireInteraction: true
+                        }});
+                        n.onclick = function() {{
+                            try {{ parentWin.focus(); n.close(); }} catch (err) {{}}
+                        }};
                     }}
                 }} catch (e) {{}}
-            }}, delay);
+            }}
+
+            if ("Notification" in parentWin) {{
+                if (forceReq || parentWin.Notification.permission === "default") {{
+                    try {{
+                        parentWin.Notification.requestPermission().then(function() {{
+                            syncUrlParams();
+                        }});
+                    }} catch (e) {{}}
+                }}
+            }}
+            syncUrlParams();
+
+            parentWin.__ppTimersMap = parentWin.__ppTimersMap || {{}};
+            const vigentes = new Set();
+
+            alertas.forEach(function(item) {{
+                vigentes.add(item.prog_key);
+                if (item.delay_ms <= 0 && item.delay_ms >= -86400000) {{
+                    fireSystemNotification(item);
+                }} else if (item.delay_ms > 0 && item.delay_ms <= 86400000) {{
+                    if (!parentWin.__ppTimersMap[item.prog_key]) {{
+                        parentWin.__ppTimersMap[item.prog_key] = parentWin.setTimeout(function() {{
+                            fireSystemNotification(item);
+                            delete parentWin.__ppTimersMap[item.prog_key];
+                        }}, item.delay_ms);
+                    }}
+                }}
+            }});
+
+            Object.keys(parentWin.__ppTimersMap).forEach(function(k) {{
+                if (!vigentes.has(k)) {{
+                    parentWin.clearTimeout(parentWin.__ppTimersMap[k]);
+                    delete parentWin.__ppTimersMap[k];
+                }}
+            }});
         }})();
         </script>
         """,
         height=0,
     )
-
-
-def activar_aviso_en_hora(alerta, clave_unica):
-    if "notificaciones_disparadas" not in st.session_state:
-        st.session_state.notificaciones_disparadas = []
-    if clave_unica in st.session_state.notificaciones_disparadas:
-        return
-    st.session_state.notificaciones_disparadas.append(clave_unica)
-
-    ahora_loc = _obtener_hora_local_actual()
-    nv = alerta.get("nivel", "verde")
-    prog_12h = _formatear_prog_para_mostrar(alerta)
-    titulo = f"PERFECT POINT • {alerta.get('categoria', 'Recordatorio')}: {alerta.get('titulo', '')}"
-    cuerpo = f"{alerta.get('mensaje', '')} • {alerta.get('destino_etiqueta', '')} (Prog: {prog_12h})"
-
-    st.session_state.aviso_lateral_activo = {
-        "titulo": titulo,
-        "cuerpo": cuerpo,
-        "nivel": nv if nv in ("verde", "amarillo", "rojo") else "verde",
-        "clave": clave_unica,
-        "alerta_id": alerta.get("id"),
-        "hora": _a_formato_12h(ahora_loc),
-    }
-    _disparar_notificacion_y_pulso_js(titulo, cuerpo, nv, solicitar_permiso=False)
 
 
 def _resolver_alerta_por_id(alerta_id, nota_resolucion=""):
@@ -481,6 +526,7 @@ def _resolver_alerta_por_id(alerta_id, nota_resolucion=""):
 
     st.session_state.alerta_resolviendo_id = None
     st.session_state.alerta_postergando_id = None
+    st.session_state.modal_alerta_abierto_id = None
     if st.session_state.get("aviso_lateral_activo", {}) and st.session_state["aviso_lateral_activo"].get("alerta_id") == alerta_id:
         st.session_state.aviso_lateral_activo = None
 
@@ -500,14 +546,79 @@ def _postergar_alerta_por_id(alerta_id, minutos=30):
             st.session_state.notificaciones_disparadas = [
                 k for k in st.session_state.get("notificaciones_disparadas", []) if str(alerta_id) not in str(k)
             ]
-            programar_disparo_futuro_en_navegador(item)
             break
 
     todas_alertas[id_cuenta]["activas"] = activas
     guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
     st.session_state.alerta_postergando_id = None
+    st.session_state.modal_alerta_abierto_id = None
     if st.session_state.get("aviso_lateral_activo", {}) and st.session_state["aviso_lateral_activo"].get("alerta_id") == alerta_id:
         st.session_state.aviso_lateral_activo = None
+
+
+def activar_aviso_en_hora(alerta, clave_unica):
+    if "notificaciones_disparadas" not in st.session_state:
+        st.session_state.notificaciones_disparadas = []
+    if clave_unica in st.session_state.notificaciones_disparadas:
+        return
+    st.session_state.notificaciones_disparadas.append(clave_unica)
+
+    ahora_loc = _obtener_hora_local_actual()
+    nv = alerta.get("nivel", "verde")
+    prog_12h = _formatear_prog_para_mostrar(alerta)
+    titulo = f"PERFECT POINT • {alerta.get('categoria', 'Recordatorio')}: {alerta.get('titulo', '')}"
+    cuerpo = f"{alerta.get('mensaje', '')} • {alerta.get('destino_etiqueta', '')} (Prog: {prog_12h})"
+
+    st.session_state.aviso_lateral_activo = {
+        "titulo": titulo,
+        "cuerpo": cuerpo,
+        "nivel": nv if nv in ("verde", "amarillo", "rojo") else "verde",
+        "clave": clave_unica,
+        "alerta_id": alerta.get("id"),
+        "hora": _a_formato_12h(ahora_loc),
+    }
+
+
+@st.dialog("🔔 Recordatorio en hora • PERFECT POINT")
+def mostrar_dialogo_recordatorio_activo(alerta):
+    aid = alerta.get("id")
+    nv = alerta.get("nivel", "verde")
+    badge_color = {"verde": "#22c55e", "amarillo": "#eab308", "rojo": "#ef4444"}.get(nv, "#22c55e")
+    st.markdown(
+        f'<div style="border-left:5px solid {badge_color}; padding-left:10px; margin-bottom:10px;">'
+        f'<div style="font-size:0.78rem; font-weight:800; color:{badge_color}; text-transform:uppercase;">'
+        f'{alerta.get("categoria", "Recordatorio")} • {_formatear_prog_para_mostrar(alerta)}</div>'
+        f'<div style="font-size:1.05rem; font-weight:800;">{alerta.get("titulo", "")}</div>'
+        f'<div style="font-size:0.9rem; margin-top:4px;">{alerta.get("mensaje", "")}</div>'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
+
+    tab_res, tab_pos = st.tabs(["✅ Resolver", "⏱️ Postergar"])
+    with tab_res:
+        with st.form(key=f"dlg_form_res_{aid}"):
+            nota_txt = st.text_input("¿Cómo se resolvió?", placeholder="Ej. Ya le llamé a Juan")
+            if st.form_submit_button("✅ Confirmar resolución", use_container_width=True):
+                _resolver_alerta_por_id(aid, nota_resolucion=nota_txt)
+                st.rerun()
+
+    with tab_pos:
+        st.markdown(
+            """<div class="pp-monito-dialog">
+<div class="pp-monito-avatar">🤖</div>
+<div class="pp-monito-bubble">Ya no postergues¡¡ Debes avanzar</div>
+</div>""",
+            unsafe_allow_html=True,
+        )
+        p1, p2 = st.columns(2, gap="small")
+        with p1:
+            if st.button("+30 min", key=f"dlg_pos_30_{aid}", use_container_width=True):
+                _postergar_alerta_por_id(aid, minutos=30)
+                st.rerun()
+        with p2:
+            if st.button("+1 hora", key=f"dlg_pos_60_{aid}", use_container_width=True):
+                _postergar_alerta_por_id(aid, minutos=60)
+                st.rerun()
 
 
 def render_aviso_flotante_lateral_derecho():
@@ -540,9 +651,9 @@ def render_aviso_flotante_lateral_derecho():
         }}
         .pp-toast-derecha {{
             position: fixed;
-            bottom: 24px;
+            bottom: 84px;
             right: 24px;
-            width: 340px;
+            width: 330px;
             max-width: calc(100vw - 36px);
             background: rgba(10, 15, 16, 0.97);
             border: 2px solid {hex_c};
@@ -550,6 +661,7 @@ def render_aviso_flotante_lateral_derecho():
             border-radius: 14px;
             padding: 13px 15px;
             z-index: 9998;
+            pointer-events: none;
             animation: ppPulseAlerta 1.2s ease-in-out infinite;
         }}
         .pp-toast-badge {{
@@ -569,7 +681,6 @@ def render_aviso_flotante_lateral_derecho():
             <div class="pp-toast-badge">PERFECT POINT • {nv.upper()} • {aviso.get("hora", "")}</div>
             <div style="font-weight:800; font-size:0.95rem; color:#ffffff;">{aviso.get("titulo", "")}</div>
             <div style="font-size:0.84rem; color:#e2e8f0; margin-top:4px;">{aviso.get("cuerpo", "")}</div>
-            <div style="font-size:0.75rem; color:#94a3b8; margin-top:8px;">Resuélvelo o postérgalo en el panel derecho.</div>
         </div>
         """,
         unsafe_allow_html=True,
@@ -598,7 +709,10 @@ def inicializar_estado_limpio_por_sesion():
         ("aviso_lateral_activo", None),
         ("alerta_resolviendo_id", None),
         ("alerta_postergando_id", None),
+        ("modal_alerta_abierto_id", None),
         ("estado_permiso_notif", "default"),
+        ("solicitar_permiso_ahora", False),
+        ("aviso_videollamada_activa", None),
     ]:
         if clave not in st.session_state:
             st.session_state[clave] = valor_def
@@ -785,6 +899,12 @@ def aplicar_estilos_app_activa(tema, fondo_clave):
     css = f"""<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 <style>
 [data-testid="stSidebar"] {{ display: none; }}
+iframe[height="0"] {{
+    display: none !important;
+    height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+}}
 .stApp {{
     background-color: {bg_base} !important;
     color: {texto_principal} !important;
@@ -803,7 +923,7 @@ def aplicar_estilos_app_activa(tema, fondo_clave):
 .block-container {{
     position: relative;
     z-index: 1;
-    padding-top: 2.9rem;
+    padding-top: 2.6rem;
     padding-bottom: 2.5rem;
     max-width: 98% !important;
 }}
@@ -1191,6 +1311,24 @@ def render_barra_funciones_horizontal(secciones_permitidas):
                     st.rerun()
 
 
+def render_aviso_invitacion_videollamada():
+    info_vid = st.session_state.get("aviso_videollamada_activa")
+    if not info_vid:
+        return
+    with st.container(border=True):
+        c_txt, c_btn, c_x = st.columns([4.2, 1.8, 0.8], gap="small")
+        with c_txt:
+            st.markdown(
+                f"📹 **Notificación enviada a tu equipo** • **{info_vid.get('autor', '')}** inició la sala **`{info_vid.get('sala', '')}`**."
+            )
+        with c_btn:
+            st.link_button("🚀 Unirme a la sala", info_vid.get("url", VIDEOLLAMADA_BASE_URL), use_container_width=True)
+        with c_x:
+            if st.button("✖", key="btn_cerrar_aviso_vid", use_container_width=True):
+                st.session_state.aviso_videollamada_activa = None
+                st.rerun()
+
+
 def render_topbar_usuario_y_fondos():
     c_izq, c_der = st.columns([1.45, 5.15], gap="small")
 
@@ -1254,7 +1392,9 @@ def render_topbar_usuario_y_fondos():
                 st.session_state.paso_guia_3d = 0
                 st.rerun()
         with s5:
-            st.link_button("📹 Videollamada", url_videollamada_equipo(), use_container_width=True)
+            if st.button("📹 Videollamada", key="btn_topbar_videollamada", use_container_width=True):
+                invitar_y_construir_url_videollamada()
+                st.rerun()
         with s6:
             st.link_button("💬 Soporte WA", url_soporte_whatsapp(), use_container_width=True)
         with s7:
@@ -1266,6 +1406,7 @@ def render_topbar_usuario_y_fondos():
                 st.session_state.confirmar_borrar_marca = False
                 st.session_state.guia_holo_3d_abierta = False
                 st.session_state.paso_guia_3d = 0
+                st.session_state.aviso_videollamada_activa = None
                 st.rerun()
 
 
@@ -1432,6 +1573,32 @@ def _render_controles_resolver_o_postergar(alerta, idx_sufijo):
                     st.rerun()
 
 
+@st.fragment(run_every="10s")
+def _vigilante_tiempo_real_alertas():
+    id_cuenta = st.session_state.id_cuenta_activa or "default"
+    todas_alertas = obtener_alertas_cuenta(id_cuenta)
+    activas_todas = todas_alertas[id_cuenta]["activas"]
+    usuario_actual = st.session_state.usuario_activo or {}
+    activas_visibles = [a for a in activas_todas if alerta_visible_para_usuario(a, usuario_actual)]
+
+    solicitar_ahora = bool(st.session_state.get("solicitar_permiso_ahora", False))
+    if solicitar_ahora:
+        st.session_state.solicitar_permiso_ahora = False
+
+    _sincronizar_motor_notificaciones_en_parent(activas_visibles, solicitar_permiso=solicitar_ahora)
+
+    ahora_local = _obtener_hora_local_actual()
+    for idx, a in enumerate(activas_visibles):
+        dt_p = _parsear_dt_programada(a.get("programada_para", ""))
+        if dt_p and dt_p <= ahora_local:
+            clave_u = f"due-{a.get('id', idx)}-{a.get('programada_para', '')}"
+            era_nuevo = clave_u not in st.session_state.get("notificaciones_disparadas", [])
+            activar_aviso_en_hora(a, clave_u)
+            if era_nuevo:
+                st.session_state.modal_alerta_abierto_id = a.get("id")
+                st.rerun()
+
+
 def render_micro_alertas_en_pantalla():
     id_cuenta = st.session_state.id_cuenta_activa or "default"
     todas_alertas = obtener_alertas_cuenta(id_cuenta)
@@ -1455,12 +1622,7 @@ def render_micro_alertas_en_pantalla():
         unsafe_allow_html=True,
     )
     if st.button("🔔 Activar mis notificaciones", key="btn_activar_mis_notif", use_container_width=True):
-        _disparar_notificacion_y_pulso_js(
-            "PERFECT POINT • Notificaciones activadas",
-            "Las notificaciones en tu navegador/dispositivo están habilitadas.",
-            "verde",
-            solicitar_permiso=True,
-        )
+        st.session_state.solicitar_permiso_ahora = True
         st.rerun()
 
     with st.expander("➕ Programar / crear recordatorio", expanded=False):
@@ -1541,7 +1703,6 @@ def render_micro_alertas_en_pantalla():
                     activas_todas.insert(0, nueva_alerta)
                     todas_alertas[id_cuenta]["activas"] = activas_todas
                     guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
-                    programar_disparo_futuro_en_navegador(nueva_alerta)
                     st.rerun()
 
     if st.button("🗑️ Borrar todo el historial", key="btn_borrar_todo_historial", use_container_width=True):
@@ -1549,26 +1710,32 @@ def render_micro_alertas_en_pantalla():
         st.session_state.aviso_lateral_activo = None
         st.session_state.alerta_resolviendo_id = None
         st.session_state.alerta_postergando_id = None
+        st.session_state.modal_alerta_abierto_id = None
         guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
         st.rerun()
 
     activas_visibles = [a for a in activas_todas if alerta_visible_para_usuario(a, usuario_actual)]
 
+    modal_id = st.session_state.get("modal_alerta_abierto_id")
+    if modal_id:
+        alerta_modal = next((x for x in activas_visibles if x.get("id") == modal_id), None)
+        if alerta_modal:
+            mostrar_dialogo_recordatorio_activo(alerta_modal)
+        else:
+            st.session_state.modal_alerta_abierto_id = None
+
     if not activas_visibles:
         st.caption("Sin recordatorios activos para tu perfil.")
     else:
-        ahora_str_24 = ahora_local.strftime("%Y-%m-%d %H:%M")
         for idx, a in enumerate(activas_visibles):
             nv = a.get("nivel", "verde")
-            prog_str_24 = a.get("programada_para", "")
+            dt_p = _parsear_dt_programada(a.get("programada_para", ""))
             prog_mostrar = _formatear_prog_para_mostrar(a)
-            ya_llego_hora = bool(prog_str_24) and prog_str_24 <= ahora_str_24
+            ya_llego_hora = bool(dt_p) and dt_p <= ahora_local
             estado_prog = "En hora" if ya_llego_hora else "Programado"
 
             if ya_llego_hora:
-                activar_aviso_en_hora(a, f"due-{a.get('id', idx)}-{prog_str_24}")
-            else:
-                programar_disparo_futuro_en_navegador(a)
+                activar_aviso_en_hora(a, f"due-{a.get('id', idx)}-{a.get('programada_para', '')}")
 
             alerta_html = f"""<div class="pp-alerta-card">
 <div class="pp-alerta-header">
@@ -1692,7 +1859,6 @@ def render_centro_funciones():
 
 def main():
     inicializar_estado_limpio_por_sesion()
-    _sincronizar_reloj_y_permiso_notificaciones()
 
     if not st.session_state.usuario_activo:
         aplicar_estilos_pre_app()
@@ -1701,8 +1867,10 @@ def main():
         return
 
     aplicar_estilos_app_activa(st.session_state.tema_app, st.session_state.fondo_clave)
+    _vigilante_tiempo_real_alertas()
     render_aviso_flotante_lateral_derecho()
     render_topbar_usuario_y_fondos()
+    render_aviso_invitacion_videollamada()
     render_guia_holograma_3d()
 
     centro_pct = max(45, min(85, int(st.session_state.get("ancho_centro_pct", 56))))
