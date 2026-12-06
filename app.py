@@ -188,7 +188,7 @@ def url_videollamada_equipo():
 
 
 def invitar_y_construir_url_videollamada():
-    """Envía una notificación dirigida únicamente al equipo de la cuenta activa y devuelve la URL de la sala."""
+    """Convoca al equipo de la cuenta activa a una videollamada (sin exponer URLs en el texto) y muestra el aviso central."""
     id_cuenta = st.session_state.get("id_cuenta_activa") or "default"
     usuario_actual = st.session_state.get("usuario_activo") or {}
     autor = usuario_actual.get("nombre", "Integrante")
@@ -204,8 +204,8 @@ def invitar_y_construir_url_videollamada():
         "id": alerta_id,
         "nivel": "amarillo",
         "categoria": "Aviso",
-        "titulo": f"Videollamada de equipo • Sala {sala_slug}",
-        "mensaje": f"{autor} convocó al equipo a unirse a la videollamada: {room_url}",
+        "titulo": f"Se convoca a una videollamada • {sala_slug}",
+        "mensaje": f"{autor} convocó al equipo a una videollamada.",
         "creado_por": autor,
         "destino_tipo": "equipo",
         "destino_persona": "",
@@ -217,11 +217,8 @@ def invitar_y_construir_url_videollamada():
 
     todas_alertas[id_cuenta]["activas"].insert(0, nueva_alerta)
     guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
-    st.session_state.notificaciones_disparadas = [
-        k for k in st.session_state.get("notificaciones_disparadas", []) if alerta_id not in str(k)
-    ]
-    st.session_state.modal_alerta_abierto_id = alerta_id
-    st.session_state.aviso_videollamada_activa = {
+
+    st.session_state.aviso_videollamada_centro = {
         "sala": sala_slug,
         "url": room_url,
         "autor": autor,
@@ -526,7 +523,6 @@ def _resolver_alerta_por_id(alerta_id, nota_resolucion=""):
 
     st.session_state.alerta_resolviendo_id = None
     st.session_state.alerta_postergando_id = None
-    st.session_state.modal_alerta_abierto_id = None
     if st.session_state.get("aviso_lateral_activo", {}) and st.session_state["aviso_lateral_activo"].get("alerta_id") == alerta_id:
         st.session_state.aviso_lateral_activo = None
 
@@ -551,7 +547,6 @@ def _postergar_alerta_por_id(alerta_id, minutos=30):
     todas_alertas[id_cuenta]["activas"] = activas
     guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
     st.session_state.alerta_postergando_id = None
-    st.session_state.modal_alerta_abierto_id = None
     if st.session_state.get("aviso_lateral_activo", {}) and st.session_state["aviso_lateral_activo"].get("alerta_id") == alerta_id:
         st.session_state.aviso_lateral_activo = None
 
@@ -579,53 +574,13 @@ def activar_aviso_en_hora(alerta, clave_unica):
     }
 
 
-@st.dialog("🔔 Recordatorio en hora • PERFECT POINT")
-def mostrar_dialogo_recordatorio_activo(alerta):
-    aid = alerta.get("id")
-    nv = alerta.get("nivel", "verde")
-    badge_color = {"verde": "#22c55e", "amarillo": "#eab308", "rojo": "#ef4444"}.get(nv, "#22c55e")
-    st.markdown(
-        f'<div style="border-left:5px solid {badge_color}; padding-left:10px; margin-bottom:10px;">'
-        f'<div style="font-size:0.78rem; font-weight:800; color:{badge_color}; text-transform:uppercase;">'
-        f'{alerta.get("categoria", "Recordatorio")} • {_formatear_prog_para_mostrar(alerta)}</div>'
-        f'<div style="font-size:1.05rem; font-weight:800;">{alerta.get("titulo", "")}</div>'
-        f'<div style="font-size:0.9rem; margin-top:4px;">{alerta.get("mensaje", "")}</div>'
-        f'</div>',
-        unsafe_allow_html=True,
-    )
-
-    tab_res, tab_pos = st.tabs(["✅ Resolver", "⏱️ Postergar"])
-    with tab_res:
-        with st.form(key=f"dlg_form_res_{aid}"):
-            nota_txt = st.text_input("¿Cómo se resolvió?", placeholder="Ej. Ya le llamé a Juan")
-            if st.form_submit_button("✅ Confirmar resolución", use_container_width=True):
-                _resolver_alerta_por_id(aid, nota_resolucion=nota_txt)
-                st.rerun()
-
-    with tab_pos:
-        st.markdown(
-            """<div class="pp-monito-dialog">
-<div class="pp-monito-avatar">🤖</div>
-<div class="pp-monito-bubble">Ya no postergues¡¡ Debes avanzar</div>
-</div>""",
-            unsafe_allow_html=True,
-        )
-        p1, p2 = st.columns(2, gap="small")
-        with p1:
-            if st.button("+30 min", key=f"dlg_pos_30_{aid}", use_container_width=True):
-                _postergar_alerta_por_id(aid, minutos=30)
-                st.rerun()
-        with p2:
-            if st.button("+1 hora", key=f"dlg_pos_60_{aid}", use_container_width=True):
-                _postergar_alerta_por_id(aid, minutos=60)
-                st.rerun()
-
-
 def render_aviso_flotante_lateral_derecho():
+    """Aviso visual flotante a la derecha con acciones directas de Resolver y Postergar."""
     aviso = st.session_state.get("aviso_lateral_activo")
     if not aviso:
         return
 
+    aid = aviso.get("alerta_id")
     nv = aviso.get("nivel", "verde")
     colores_nivel = {
         "verde": ("#22c55e", "rgba(34, 197, 94, 0.22)", "rgba(34, 197, 94, 0.85)"),
@@ -639,30 +594,22 @@ def render_aviso_flotante_lateral_derecho():
         <style>
         @keyframes ppPulseAlerta {{
             0%, 100% {{
-                transform: translateY(0) scale(1);
                 box-shadow: 0 0 14px {glow_c}, 0 10px 26px rgba(0,0,0,0.55);
                 border-color: {hex_c};
             }}
             50% {{
-                transform: translateY(-2px) scale(1.015);
-                box-shadow: 0 0 28px {glow_c}, 0 14px 32px rgba(0,0,0,0.65);
+                box-shadow: 0 0 26px {glow_c}, 0 14px 32px rgba(0,0,0,0.65);
                 border-color: #ffffff;
             }}
         }}
         .pp-toast-derecha {{
-            position: fixed;
-            bottom: 84px;
-            right: 24px;
-            width: 330px;
-            max-width: calc(100vw - 36px);
-            background: rgba(10, 15, 16, 0.97);
+            background: rgba(10, 15, 16, 0.98);
             border: 2px solid {hex_c};
             border-left: 7px solid {hex_c};
             border-radius: 14px;
-            padding: 13px 15px;
-            z-index: 9998;
-            pointer-events: none;
-            animation: ppPulseAlerta 1.2s ease-in-out infinite;
+            padding: 12px 14px;
+            margin-bottom: 10px;
+            animation: ppPulseAlerta 1.3s ease-in-out infinite;
         }}
         .pp-toast-badge {{
             display: inline-block;
@@ -685,6 +632,19 @@ def render_aviso_flotante_lateral_derecho():
         """,
         unsafe_allow_html=True,
     )
+
+    if aid:
+        b1, b2 = st.columns(2, gap="small")
+        with b1:
+            if st.button("✅ Resolver", key=f"toast_res_{aid}", use_container_width=True):
+                st.session_state.alerta_resolviendo_id = aid
+                st.session_state.alerta_postergando_id = None
+                st.rerun()
+        with b2:
+            if st.button("⏱️ Postergar", key=f"toast_pos_{aid}", use_container_width=True):
+                st.session_state.alerta_postergando_id = aid
+                st.session_state.alerta_resolviendo_id = None
+                st.rerun()
 
 
 def inicializar_estado_limpio_por_sesion():
@@ -709,10 +669,10 @@ def inicializar_estado_limpio_por_sesion():
         ("aviso_lateral_activo", None),
         ("alerta_resolviendo_id", None),
         ("alerta_postergando_id", None),
-        ("modal_alerta_abierto_id", None),
         ("estado_permiso_notif", "default"),
         ("solicitar_permiso_ahora", False),
-        ("aviso_videollamada_activa", None),
+        ("aviso_videollamada_centro", None),
+        ("archivadas_expandida", False),
     ]:
         if clave not in st.session_state:
             st.session_state[clave] = valor_def
@@ -1311,21 +1271,22 @@ def render_barra_funciones_horizontal(secciones_permitidas):
                     st.rerun()
 
 
-def render_aviso_invitacion_videollamada():
-    info_vid = st.session_state.get("aviso_videollamada_activa")
+def render_aviso_centro_videollamada():
+    """Aviso centrado exclusivo para convocar a videollamada."""
+    info_vid = st.session_state.get("aviso_videollamada_centro")
     if not info_vid:
         return
     with st.container(border=True):
         c_txt, c_btn, c_x = st.columns([4.2, 1.8, 0.8], gap="small")
         with c_txt:
             st.markdown(
-                f"📹 **Notificación enviada a tu equipo** • **{info_vid.get('autor', '')}** inició la sala **`{info_vid.get('sala', '')}`**."
+                f"📹 **Se convoca a una videollamada** • **{info_vid.get('autor', '')}** convocó al equipo (`{info_vid.get('sala', '')}`)."
             )
         with c_btn:
-            st.link_button("🚀 Unirme a la sala", info_vid.get("url", VIDEOLLAMADA_BASE_URL), use_container_width=True)
+            st.link_button("🚀 Unirme a la videollamada", info_vid.get("url", VIDEOLLAMADA_BASE_URL), use_container_width=True)
         with c_x:
-            if st.button("✖", key="btn_cerrar_aviso_vid", use_container_width=True):
-                st.session_state.aviso_videollamada_activa = None
+            if st.button("✖", key="btn_cerrar_aviso_vid_centro", use_container_width=True):
+                st.session_state.aviso_videollamada_centro = None
                 st.rerun()
 
 
@@ -1406,7 +1367,7 @@ def render_topbar_usuario_y_fondos():
                 st.session_state.confirmar_borrar_marca = False
                 st.session_state.guia_holo_3d_abierta = False
                 st.session_state.paso_guia_3d = 0
-                st.session_state.aviso_videollamada_activa = None
+                st.session_state.aviso_videollamada_centro = None
                 st.rerun()
 
 
@@ -1595,7 +1556,6 @@ def _vigilante_tiempo_real_alertas():
             era_nuevo = clave_u not in st.session_state.get("notificaciones_disparadas", [])
             activar_aviso_en_hora(a, clave_u)
             if era_nuevo:
-                st.session_state.modal_alerta_abierto_id = a.get("id")
                 st.rerun()
 
 
@@ -1624,6 +1584,8 @@ def render_micro_alertas_en_pantalla():
     if st.button("🔔 Activar mis notificaciones", key="btn_activar_mis_notif", use_container_width=True):
         st.session_state.solicitar_permiso_ahora = True
         st.rerun()
+
+    render_aviso_flotante_lateral_derecho()
 
     with st.expander("➕ Programar / crear recordatorio", expanded=False):
         tipo_dest = st.radio(
@@ -1710,19 +1672,10 @@ def render_micro_alertas_en_pantalla():
         st.session_state.aviso_lateral_activo = None
         st.session_state.alerta_resolviendo_id = None
         st.session_state.alerta_postergando_id = None
-        st.session_state.modal_alerta_abierto_id = None
         guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
         st.rerun()
 
     activas_visibles = [a for a in activas_todas if alerta_visible_para_usuario(a, usuario_actual)]
-
-    modal_id = st.session_state.get("modal_alerta_abierto_id")
-    if modal_id:
-        alerta_modal = next((x for x in activas_visibles if x.get("id") == modal_id), None)
-        if alerta_modal:
-            mostrar_dialogo_recordatorio_activo(alerta_modal)
-        else:
-            st.session_state.modal_alerta_abierto_id = None
 
     if not activas_visibles:
         st.caption("Sin recordatorios activos para tu perfil.")
@@ -1762,7 +1715,10 @@ def render_micro_alertas_en_pantalla():
             _render_controles_resolver_o_postergar(a, idx)
 
     if archivadas:
-        with st.expander(f"📥 Archivadas / Resueltas ({len(archivadas)})", expanded=False):
+        with st.expander(
+            f"📥 Archivadas / Resueltas ({len(archivadas)})",
+            expanded=bool(st.session_state.get("archivadas_expandida", False)),
+        ):
             for idx_ar, ar in enumerate(list(archivadas)):
                 nota_res = ar.get("nota_resolucion", "Resuelto")
                 st.markdown(
@@ -1772,6 +1728,7 @@ def render_micro_alertas_en_pantalla():
                     archivadas.pop(idx_ar)
                     todas_alertas[id_cuenta]["archivadas"] = archivadas
                     guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
+                    st.session_state.archivadas_expandida = True
                     st.rerun()
     st.markdown("</div>", unsafe_allow_html=True)
 
@@ -1806,6 +1763,7 @@ def ejecutar_modulo_existente(nombre_seccion):
 def render_centro_funciones():
     st.markdown('<div class="pp-panel-box">', unsafe_allow_html=True)
     render_titulo_centro_con_logo()
+    render_aviso_centro_videollamada()
     marca_actual = st.session_state.db.get("marca_activa", "")
     logo_marca_b64 = st.session_state.db.get("marcas", {}).get(marca_actual, {}).get("logo_b64")
     if marca_actual:
@@ -1868,9 +1826,7 @@ def main():
 
     aplicar_estilos_app_activa(st.session_state.tema_app, st.session_state.fondo_clave)
     _vigilante_tiempo_real_alertas()
-    render_aviso_flotante_lateral_derecho()
     render_topbar_usuario_y_fondos()
-    render_aviso_invitacion_videollamada()
     render_guia_holograma_3d()
 
     centro_pct = max(45, min(85, int(st.session_state.get("ancho_centro_pct", 56))))
