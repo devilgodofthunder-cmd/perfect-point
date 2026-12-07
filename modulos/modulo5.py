@@ -188,13 +188,11 @@ def _detectar_mapeo_columnas(df_crudo, mapeo_guardado=None):
     mapeo_guardado = mapeo_guardado or {}
 
     for col_std, sinonimos in ESQUEMA_ESTANDAR.items():
-        # 1. Priorizar mapeo previamente guardado para esta marca si la columna existe
         col_prev = mapeo_guardado.get(col_std)
         if col_prev and col_prev in cols_excel:
             mapeo_auto[col_std] = col_prev
             continue
 
-        # 2. Detección automática por sinónimos
         encontrada = "(Ninguna)"
         for col_real in cols_excel:
             col_norm = re.sub(r"[^a-z0-9 ]", " ", str(col_real).lower()).strip()
@@ -230,7 +228,6 @@ def _estandarizar_dataframe_a_registros(df_crudo, mapeo_usuario, fallback_fecha,
         ventas = int(_limpiar_numero(_get("VENTAS")))
         asesor = str(_get("ASESOR") or "").strip()
 
-        # Ignorar filas completamente vacías o de totales
         if gasto == 0 and imp == 0 and alc == 0 and res == 0 and citas == 0 and ventas == 0:
             continue
         if any(w in anuncio.lower() or w in campana.lower() for w in ["total general", "totales"]):
@@ -1402,7 +1399,7 @@ def _generar_html_kpi_dashboard(marca_activa, mes_etiqueta, embudo, costos, scor
 
 
 # =============================================================================
-# RENDER PRINCIPAL: RESULTADOS CAMPAÑAS (ESTILO MÓDULO 3 + ESTANDARIZADOR)
+# RENDER PRINCIPAL: RESULTADOS CAMPAÑAS (MISMA JERARQUÍA Y ESTILO MÓDULO 3)
 # =============================================================================
 def render():
     db = st.session_state.db
@@ -1414,7 +1411,7 @@ def render():
         st.error("⚠️ Falta la librería gráfica 'plotly'. Ejecuta: `pip install plotly`")
         return
 
-    # Estilos visuales idénticos al Módulo 3 (tarjetas oscuras con acentos turquesa #10f5d2)
+    # Estilos visuales idénticos al Módulo 3 (tarjetas + botones de prioridad verde/turquesa vs alternativa oscura)
     st.markdown(
         """
         <style>
@@ -1447,6 +1444,23 @@ def render():
             font-weight: 700;
             margin-top: 6px;
         }
+        /* Botones de prioridad en verde/turquesa (#10f5d2) como Módulo 3 */
+        div[data-testid="stButton"] button[kind="secondary"] {
+            border: 1px solid #10f5d2 !important;
+            background-color: rgba(16, 245, 210, 0.08) !important;
+            color: #FFFFFF !important;
+            border-radius: 10px !important;
+            font-weight: 700 !important;
+        }
+        div[data-testid="stButton"] button[kind="secondary"]:hover {
+            background-color: rgba(16, 245, 210, 0.18) !important;
+        }
+        /* Último botón (Importar Excel / Sheets) en oscuro apagado como Módulo 3 */
+        div[data-testid="column"]:last-child div[data-testid="stButton"] button[kind="secondary"] {
+            border: 1px solid rgba(255, 255, 255, 0.16) !important;
+            background-color: rgba(255, 255, 255, 0.04) !important;
+            color: #E2E8F0 !important;
+        }
         </style>
         """,
         unsafe_allow_html=True,
@@ -1459,7 +1473,7 @@ def render():
     cfg.setdefault("crm_manual_mes", {})
 
     cfg_marca = cfg["por_marca"].setdefault(marca_activa, {
-        "modo_obtencion": "Directo desde la App (APIs de Módulo 3)",
+        "tab_activa": "app",
         "ad_account_id": "",
         "webhook_url": "",
         "webhook_motor": "Make",
@@ -1470,14 +1484,14 @@ def render():
     })
 
     # =========================================================================
-    # 1. TARJETAS DE ESTADO VINCULADAS AL MÓDULO 3 (MISMO DISEÑO Y REDES)
+    # 1. TARJETAS DE ESTADO VINCULADAS AL MÓDULO 3
     # =========================================================================
     creds_m3 = _leer_integraciones_modulo3(db, marca_activa)
     tiene_meta_token = bool(creds_m3.get("meta_token"))
     tiene_fb = bool(creds_m3.get("fb_page_id")) or tiene_meta_token
     tiene_ig = bool(creds_m3.get("ig_business_id")) or tiene_meta_token
 
-    st.markdown("### 🌐 Estado de Redes y Plataformas (Vinculado con Módulo 3)")
+    st.markdown("### 🌐 Integraciones de Redes y Plataformas (Vinculado con Módulo 3)")
     st.caption("Las llaves, tokens e IDs configurados en el **Módulo 3** se heredan automáticamente aquí sin volver a capturarlos.")
 
     t1, t2, t3, t4, t5 = st.columns(5)
@@ -1552,33 +1566,35 @@ def render():
     st.markdown("---")
 
     # =========================================================================
-    # 2. SELECTOR DE FLUJO DEL CLIENTE (4 VARIANTES UNIVERSALES)
+    # 2. BOTONERA DE PRIORIDADES (MISMO DISEÑO EXACTO DEL MÓDULO 3)
+    #    Prioridad 1 y 2 en verde/turquesa | Última prioridad: Importar Excel / Sheets
     # =========================================================================
-    st.markdown("### ⚙️ Origen de Datos (App Directa / Make o n8n / Excel / Google Sheets)")
+    nav1, nav2, nav3 = st.columns([1.35, 1.35, 1.30])
 
-    modos_disponibles = [
-        "Directo desde la App (APIs de Módulo 3)",
-        "Cargar Archivo Excel / CSV (Estandarizador Inteligente)",
-        "Automatización Externa (Make o n8n Webhook)",
-        "Hoja de Cálculo (Google Sheets)",
-    ]
-    idx_modo = modos_disponibles.index(cfg_marca.get("modo_obtencion")) if cfg_marca.get("modo_obtencion") in modos_disponibles else 0
-
-    col_m1, col_m2 = st.columns([2.3, 2.7])
-    modo_sel = col_m1.selectbox(
-        "¿Cómo deseas obtener los datos de esta marca?",
-        modos_disponibles,
-        index=idx_modo,
-        key=f"m5_modo_{marca_activa}",
-    )
-    if modo_sel != cfg_marca.get("modo_obtencion"):
-        cfg_marca["modo_obtencion"] = modo_sel
+    if nav1.button("🔗 Directo desde la App", use_container_width=True, key=f"m5_nav_app_{marca_activa}"):
+        cfg_marca["tab_activa"] = "app"
         guardar_datos(db)
 
+    if nav2.button("⚡ Make / n8n Webhook", use_container_width=True, key=f"m5_nav_wh_{marca_activa}"):
+        cfg_marca["tab_activa"] = "webhook"
+        guardar_datos(db)
+
+    if nav3.button("📊 Importar Excel / Sheets", use_container_width=True, key=f"m5_nav_import_{marca_activa}"):
+        cfg_marca["tab_activa"] = "importar"
+        guardar_datos(db)
+
+    st.caption(
+        "🟢 **Flujo recomendado (Sincronización directa):** Conecta tus redes en Módulo 3 y usa **Directo desde la App** o **Make / n8n Webhook**. &nbsp;|&nbsp; "
+        "⚫ **Alternativa externa:** **Importar Excel / Sheets**."
+    )
+
+    tab_actual = cfg_marca.get("tab_activa", "app")
+
+    # Selector de periodo común
     hoy = date.today()
-    p_c1, p_c2 = col_m2.columns([1.2, 1.8])
+    p_c1, p_c2 = st.columns([1.3, 3.7])
     periodo_tipo = p_c1.selectbox(
-        "Periodo:",
+        "Periodo de consulta:",
         ["Últimos 30 días", "Mes específico", "Día específico", "Rango personalizado"],
         key=f"m5_per_{marca_activa}",
     )
@@ -1586,20 +1602,22 @@ def render():
     if periodo_tipo == "Últimos 30 días":
         since_dt = hoy - timedelta(days=30)
         until_dt = hoy
-        p_c2.info(f"Del **{since_dt.strftime('%d/%m/%Y')}** al **{until_dt.strftime('%d/%m/%Y')}**")
+        p_c2.write("")
+        p_c2.caption(f"📅 Rango activo: del **{since_dt.strftime('%d/%m/%Y')}** al **{until_dt.strftime('%d/%m/%Y')}**")
     elif periodo_tipo == "Mes específico":
-        cm1, cm2 = p_c2.columns(2)
+        cm1, cm2, _ = p_c2.columns([1.2, 1.0, 2.0])
         mes_nom = cm1.selectbox("Mes:", list(MESES_ES_MAP.keys()), index=hoy.month - 1, key=f"m5_mes_{marca_activa}")
         anio_num = cm2.number_input("Año:", min_value=2024, max_value=2030, value=hoy.year, key=f"m5_anio_{marca_activa}")
         m_idx = MESES_ES_MAP[mes_nom]
         since_dt = date(int(anio_num), m_idx, 1)
         until_dt = date(int(anio_num), m_idx, calendar.monthrange(int(anio_num), m_idx)[1])
     elif periodo_tipo == "Día específico":
-        dia_sel = p_c2.date_input("Fecha:", value=hoy - timedelta(days=1), key=f"m5_dia_{marca_activa}")
+        cd1, _ = p_c2.columns([1.4, 2.8])
+        dia_sel = cd1.date_input("Fecha:", value=hoy - timedelta(days=1), key=f"m5_dia_{marca_activa}")
         since_dt = dia_sel
         until_dt = dia_sel
     else:
-        cr1, cr2 = p_c2.columns(2)
+        cr1, cr2, _ = p_c2.columns([1.2, 1.2, 1.8])
         since_dt = cr1.date_input("Inicio:", value=hoy - timedelta(days=15), key=f"m5_rini_{marca_activa}")
         until_dt = cr2.date_input("Fin:", value=hoy, key=f"m5_rfin_{marca_activa}")
 
@@ -1607,277 +1625,280 @@ def render():
     until_s = until_dt.strftime("%Y-%m-%d")
 
     # -------------------------------------------------------------------------
-    # VARIANTE A: DIRECTO DESDE LA APP USANDO CREDENCIALES DEL MÓDULO 3
+    # OPCIÓN 1 (PRIORIDAD): DIRECTO DESDE LA APP (APIs DEL MÓDULO 3)
     # -------------------------------------------------------------------------
-    if modo_sel == "Directo desde la App (APIs de Módulo 3)":
-        if not tiene_meta_token:
-            st.warning(
-                f"⚠️ Aún no has guardado el **Meta Graph Access Token** de **{marca_activa}** en el **Módulo 3**. "
-                "Ve al Módulo 3 → *Configuración Meta Business Suite (Facebook & Instagram)*, guárdalo ahí y regresa aquí."
-            )
-        else:
-            cuentas_detectadas = _autodetectar_cuentas_publicitarias_meta(creds_m3["meta_token"])
-            c_a1, c_a2 = st.columns([2.5, 1.5])
-
-            if cuentas_detectadas:
-                opciones_acc = {f"{c.get('name', 'Cuenta')} ({c.get('id')})": c.get("id") for c in cuentas_detectadas}
-                etiquetas_acc = list(opciones_acc.keys())
-                guardada_id = cfg_marca.get("ad_account_id") or creds_m3.get("ad_account_id", "")
-                idx_acc = 0
-                for i, et in enumerate(etiquetas_acc):
-                    if guardada_id and guardada_id in et:
-                        idx_acc = i
-                        break
-                sel_acc_lbl = c_a1.selectbox(
-                    "Cuenta Publicitaria detectada con tu Token de Módulo 3:",
-                    etiquetas_acc,
-                    index=idx_acc,
-                    key=f"m5_acc_auto_{marca_activa}",
+    if tab_actual == "app":
+        with st.container(border=True):
+            st.markdown("#### 🔗 Sincronización Directa desde la App (Credenciales de Módulo 3)")
+            if not tiene_meta_token:
+                st.warning(
+                    f"⚠️ Aún no has guardado el **Meta Graph Access Token** de **{marca_activa}** en el **Módulo 3**. "
+                    "Ve al Módulo 3 → *Configuración Meta Business Suite (Facebook & Instagram)*, guárdalo ahí y regresa aquí."
                 )
-                acc_id_final = opciones_acc[sel_acc_lbl]
             else:
-                acc_id_final = c_a1.text_input(
-                    "Ad Account ID (si corres anuncios pagados, opcional si solo usas orgánico):",
-                    value=cfg_marca.get("ad_account_id") or creds_m3.get("ad_account_id", ""),
-                    placeholder="Ej. act_123456789012345",
-                    key=f"m5_acc_man_{marca_activa}",
-                )
+                cuentas_detectadas = _autodetectar_cuentas_publicitarias_meta(creds_m3["meta_token"])
+                c_a1, c_a2 = st.columns([2.7, 1.3])
 
-            c_a2.write("")
-            c_a2.write("")
-            if c_a2.button("⬇️ Descargar Resultados a la App", type="primary", use_container_width=True, key=f"m5_btn_app_{marca_activa}"):
-                cfg_marca["ad_account_id"] = acc_id_final.strip()
-                try:
-                    with st.spinner("Extrayendo campañas y publicaciones desde Meta Graph API (Módulo 3)..."):
-                        nuevos = []
-                        if acc_id_final.strip():
-                            nuevos.extend(_descargar_insights_meta_ads(acc_id_final.strip(), creds_m3["meta_token"], since_s, until_s))
-                        if creds_m3.get("fb_page_id") or creds_m3.get("ig_business_id"):
-                            nuevos.extend(
-                                _descargar_insights_organicos_fb_ig(
-                                    creds_m3.get("fb_page_id", ""),
-                                    creds_m3.get("ig_business_id", ""),
-                                    creds_m3["meta_token"],
-                                    since_s,
-                                    until_s,
-                                )
-                            )
-                        previos = cfg["ads_data_app"].get(marca_activa, [])
-                        mapa_u = {f"{r.get('RED')}|{r.get('TIPO')}|{r.get('FECHA')}|{r.get('ANUNCIO')}": r for r in previos}
-                        for item in nuevos:
-                            mapa_u[f"{item.get('RED')}|{item.get('TIPO')}|{item.get('FECHA')}|{item.get('ANUNCIO')}"] = item
-
-                        cfg["ads_data_app"][marca_activa] = list(mapa_u.values())
-                        guardar_datos(db)
-                        st.success(f"✅ {len(nuevos)} registros descargados directamente para {marca_activa} ({since_s} al {until_s}).")
-                        st.rerun()
-                except Exception as e:
-                    st.error(f"Error al consultar Meta Graph API: {e}")
-
-    # -------------------------------------------------------------------------
-    # VARIANTE B: CARGAR ARCHIVO EXCEL / CSV CON AUTO-MAPEO UNIVERSAL
-    # -------------------------------------------------------------------------
-    elif modo_sel == "Cargar Archivo Excel / CSV (Estandarizador Inteligente)":
-        ex_c1, ex_c2 = st.columns([3.3, 1.7])
-        archivo_subido = ex_c1.file_uploader(
-            f"Sube el reporte de {marca_activa} (.xlsx o .csv, sin importar el orden de sus columnas):",
-            type=["xlsx", "xls", "csv"],
-            key=f"m5_uploader_{marca_activa}",
-        )
-        ex_c2.write("")
-        ex_c2.write("")
-        ex_c2.download_button(
-            label="📥 Plantilla Estándar (.xlsx)",
-            data=_generar_plantilla_excel_bytes(),
-            file_name="Plantilla_Resultados_Estandar.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            use_container_width=True,
-        )
-
-        if archivo_subido is not None:
-            try:
-                if archivo_subido.name.lower().endswith(".csv"):
-                    df_excel = pd.read_csv(archivo_subido)
+                if cuentas_detectadas:
+                    opciones_acc = {f"{c.get('name', 'Cuenta')} ({c.get('id')})": c.get("id") for c in cuentas_detectadas}
+                    etiquetas_acc = list(opciones_acc.keys())
+                    guardada_id = cfg_marca.get("ad_account_id") or creds_m3.get("ad_account_id", "")
+                    idx_acc = 0
+                    for i, et in enumerate(etiquetas_acc):
+                        if guardada_id and guardada_id in et:
+                            idx_acc = i
+                            break
+                    sel_acc_lbl = c_a1.selectbox(
+                        "Cuenta Publicitaria detectada con tu Token de Módulo 3:",
+                        etiquetas_acc,
+                        index=idx_acc,
+                        key=f"m5_acc_auto_{marca_activa}",
+                    )
+                    acc_id_final = opciones_acc[sel_acc_lbl]
                 else:
-                    xl_file = pd.ExcelFile(archivo_subido)
-                    hoja_xl = xl_file.sheet_names[0]
-                    if len(xl_file.sheet_names) > 1:
-                        hoja_xl = st.selectbox("Selecciona la pestaña del archivo:", xl_file.sheet_names, key=f"m5_xl_sheet_{marca_activa}")
-                    df_excel = xl_file.parse(hoja_xl)
+                    acc_id_final = c_a1.text_input(
+                        "Ad Account ID (si corres anuncios pagados, opcional si solo usas orgánico):",
+                        value=cfg_marca.get("ad_account_id") or creds_m3.get("ad_account_id", ""),
+                        placeholder="Ej. act_123456789012345",
+                        key=f"m5_acc_man_{marca_activa}",
+                    )
 
-                df_excel = df_excel.dropna(how="all")
-                cols_archivo = ["(Ninguna)"] + [str(c) for c in df_excel.columns]
-                mapeo_detectado = _detectar_mapeo_columnas(df_excel, cfg_marca.get("mapeo_columnas", {}))
-
-                with st.expander("🧩 Mapeo de Columnas (Auto-detectado • Se guarda para esta marca)", expanded=True):
-                    st.caption("Verifica qué columna de tu archivo corresponde a cada métrica. Una vez guardado, la app recordará el formato de este cliente.")
-                    mapeo_final = {}
-                    campos_lista = list(ESQUEMA_ESTANDAR.keys())
-                    for i in range(0, len(campos_lista), 3):
-                        cols_ui = st.columns(3)
-                        for j in range(3):
-                            if i + j < len(campos_lista):
-                                campo_k = campos_lista[i + j]
-                                val_def = mapeo_detectado.get(campo_k, "(Ninguna)")
-                                idx_def = cols_archivo.index(val_def) if val_def in cols_archivo else 0
-                                mapeo_final[campo_k] = cols_ui[j].selectbox(
-                                    ETIQUETAS_CAMPOS_STD[campo_k],
-                                    cols_archivo,
-                                    index=idx_def,
-                                    key=f"m5_map_{marca_activa}_{campo_k}",
+                c_a2.write("")
+                c_a2.write("")
+                if c_a2.button("⬇️ Descargar Resultados", type="primary", use_container_width=True, key=f"m5_btn_app_{marca_activa}"):
+                    cfg_marca["ad_account_id"] = acc_id_final.strip()
+                    try:
+                        with st.spinner("Extrayendo campañas y publicaciones desde Meta Graph API (Módulo 3)..."):
+                            nuevos = []
+                            if acc_id_final.strip():
+                                nuevos.extend(_descargar_insights_meta_ads(acc_id_final.strip(), creds_m3["meta_token"], since_s, until_s))
+                            if creds_m3.get("fb_page_id") or creds_m3.get("ig_business_id"):
+                                nuevos.extend(
+                                    _descargar_insights_organicos_fb_ig(
+                                        creds_m3.get("fb_page_id", ""),
+                                        creds_m3.get("ig_business_id", ""),
+                                        creds_m3["meta_token"],
+                                        since_s,
+                                        until_s,
+                                    )
                                 )
+                            previos = cfg["ads_data_app"].get(marca_activa, [])
+                            mapa_u = {f"{r.get('RED')}|{r.get('TIPO')}|{r.get('FECHA')}|{r.get('ANUNCIO')}": r for r in previos}
+                            for item in nuevos:
+                                mapa_u[f"{item.get('RED')}|{item.get('TIPO')}|{item.get('FECHA')}|{item.get('ANUNCIO')}"] = item
 
-                    b_imp1, b_imp2 = st.columns([2, 3])
-                    reemplazar_prev = b_imp2.checkbox("Reemplazar datos anteriores de esta marca", value=True, key=f"m5_rep_{marca_activa}")
-                    if b_imp1.button("✅ Procesar y Graficar Archivo", type="primary", use_container_width=True, key=f"m5_proc_xl_{marca_activa}"):
-                        cfg_marca["mapeo_columnas"] = mapeo_final
-                        regs_nuevos, asesores_xl = _estandarizar_dataframe_a_registros(
-                            df_excel, mapeo_final, fallback_fecha=since_s, fuente_lbl="Excel / CSV"
-                        )
-                        if not regs_nuevos:
-                            st.warning("No se encontraron filas con valores numéricos. Revisa el mapeo de columnas.")
-                        else:
-                            if reemplazar_prev:
-                                cfg["ads_data_app"][marca_activa] = regs_nuevos
-                            else:
-                                cfg["ads_data_app"][marca_activa] = cfg["ads_data_app"].get(marca_activa, []) + regs_nuevos
-
-                            # Actualizar citas, ventas y asesores si venían en el Excel
-                            df_r_xl = pd.DataFrame(regs_nuevos)
-                            for mes_k, grp_m in df_r_xl.groupby("MES"):
-                                et_m = _mes_key_a_etiqueta(mes_k)
-                                c_sum = int(grp_m["CITAS_ROW"].sum()) if "CITAS_ROW" in grp_m.columns else 0
-                                v_sum = int(grp_m["VENTAS_ROW"].sum()) if "VENTAS_ROW" in grp_m.columns else 0
-                                if c_sum > 0 or v_sum > 0 or et_m in asesores_xl:
-                                    crm_m = crm_manual_marca.setdefault(et_m, {"citas": 0, "ventas": 0, "vendedores": []})
-                                    if c_sum > 0:
-                                        crm_m["citas"] = c_sum
-                                    if v_sum > 0:
-                                        crm_m["ventas"] = v_sum
-                                    if et_m in asesores_xl:
-                                        lista_v_xl = []
-                                        for nom_a, vals_a in asesores_xl[et_m].items():
-                                            ef_a = round((vals_a["vend"] / vals_a["asist"]) * 100, 1) if vals_a["asist"] > 0 else 0.0
-                                            lista_v_xl.append({
-                                                "Vendedor": nom_a,
-                                                "Asignados / Asistidos": vals_a["asist"],
-                                                "Vendidos": vals_a["vend"],
-                                                "Efectividad (%)": ef_a,
-                                                "Cumple Meta 50%": "✅ Sí" if ef_a >= 50.0 else "⚠️ Bajo Meta",
-                                            })
-                                        crm_m["vendedores"] = lista_v_xl
-
+                            cfg["ads_data_app"][marca_activa] = list(mapa_u.values())
                             guardar_datos(db)
-                            st.success(f"✅ {len(regs_nuevos)} filas estandarizadas y graficadas correctamente.")
+                            st.success(f"✅ {len(nuevos)} registros descargados directamente para {marca_activa} ({since_s} al {until_s}).")
                             st.rerun()
-            except Exception as e:
-                st.error(f"Error al leer el archivo: {e}")
+                    except Exception as e:
+                        st.error(f"Error al consultar Meta Graph API: {e}")
 
     # -------------------------------------------------------------------------
-    # VARIANTE C: AUTOMATIZACIÓN EXTERNA (MAKE O N8N WEBHOOK PROPIO DEL USUARIO)
+    # OPCIÓN 2 (PRIORIDAD): AUTOMATIZACIÓN EXTERNA (MAKE O N8N WEBHOOK)
     # -------------------------------------------------------------------------
-    elif modo_sel == "Automatización Externa (Make o n8n Webhook)":
-        st.caption(
-            "Conecta tu propio escenario de **Make** o flujo de **n8n** para esta marca. "
-            "La app enviará `{since, until, marca}` y, si tu webhook responde con JSON de métricas, las cargará directo en las gráficas."
-        )
-        w1, w2, w3 = st.columns([1.1, 2.7, 1.2])
-        motor_sel = w1.selectbox(
-            "Plataforma:",
-            ["Make", "n8n"],
-            index=0 if cfg_marca.get("webhook_motor", "Make") == "Make" else 1,
-            key=f"m5_wh_motor_{marca_activa}",
-        )
-        wh_url_in = w2.text_input(
-            f"URL del Webhook ({motor_sel}):",
-            value=cfg_marca.get("webhook_url", ""),
-            placeholder="https://hook.us1.make.com/... o https://tu-instancia.n8n.cloud/webhook/...",
-            key=f"m5_wh_url_{marca_activa}",
-        )
-        w3.write("")
-        w3.write("")
-        if w3.button(f"⚡ Ejecutar {motor_sel}", type="primary", use_container_width=True, key=f"m5_wh_run_{marca_activa}"):
-            cfg_marca["webhook_motor"] = motor_sel
-            cfg_marca["webhook_url"] = wh_url_in.strip()
-            guardar_datos(db)
-            if not wh_url_in.strip():
-                st.warning("Pega primero la URL de tu Webhook de Make o n8n.")
-            else:
-                try:
-                    with st.spinner(f"Conectando con {motor_sel}..."):
-                        resp = requests.post(
-                            wh_url_in.strip(),
-                            json={
-                                "marca": marca_activa,
-                                "since": since_s,
-                                "until": until_s,
-                                "fb_page_id": creds_m3.get("fb_page_id", ""),
-                                "ig_business_id": creds_m3.get("ig_business_id", ""),
-                            },
-                            timeout=25,
-                        )
-                        resp.raise_for_status()
-                        try:
-                            payload = resp.json()
-                            lista_regs = payload if isinstance(payload, list) else payload.get("data", [])
-                            if isinstance(lista_regs, list) and lista_regs:
-                                df_wh = pd.DataFrame(lista_regs)
-                                mapeo_wh = _detectar_mapeo_columnas(df_wh)
-                                norm_regs, _ = _estandarizar_dataframe_a_registros(
-                                    df_wh, mapeo_wh, fallback_fecha=since_s, fuente_lbl=motor_sel
-                                )
-                                cfg["ads_data_app"][marca_activa] = norm_regs
-                                guardar_datos(db)
-                                st.success(f"✅ {motor_sel} devolvió {len(norm_regs)} registros estandarizados y graficados.")
-                                st.rerun()
-                        except Exception:
-                            pass
-                        st.success(f"✅ Escenario {motor_sel} disparado correctamente (HTTP {resp.status_code}).")
-                except Exception as e:
-                    st.error(f"Error al ejecutar webhook de {motor_sel}: {e}")
+    elif tab_actual == "webhook":
+        with st.container(border=True):
+            st.markdown("#### ⚡ Automatización Externa (Make o n8n Webhook)")
+            st.caption(
+                "Conecta tu propio escenario de **Make** o flujo de **n8n** para esta marca. "
+                "La app enviará `{marca, since, until}` y, si tu webhook devuelve datos JSON, los estandariza y grafica automáticamente."
+            )
+            w1, w2, w3 = st.columns([1.1, 2.7, 1.2])
+            motor_sel = w1.selectbox(
+                "Plataforma:",
+                ["Make", "n8n"],
+                index=0 if cfg_marca.get("webhook_motor", "Make") == "Make" else 1,
+                key=f"m5_wh_motor_{marca_activa}",
+            )
+            wh_url_in = w2.text_input(
+                f"URL del Webhook ({motor_sel}):",
+                value=cfg_marca.get("webhook_url", ""),
+                placeholder="https://hook.us1.make.com/... o https://tu-instancia.n8n.cloud/webhook/...",
+                key=f"m5_wh_url_{marca_activa}",
+            )
+            w3.write("")
+            w3.write("")
+            if w3.button(f"⚡ Ejecutar {motor_sel}", type="primary", use_container_width=True, key=f"m5_wh_run_{marca_activa}"):
+                cfg_marca["webhook_motor"] = motor_sel
+                cfg_marca["webhook_url"] = wh_url_in.strip()
+                guardar_datos(db)
+                if not wh_url_in.strip():
+                    st.warning("Pega primero la URL de tu Webhook de Make o n8n.")
+                else:
+                    try:
+                        with st.spinner(f"Conectando con {motor_sel}..."):
+                            resp = requests.post(
+                                wh_url_in.strip(),
+                                json={
+                                    "marca": marca_activa,
+                                    "since": since_s,
+                                    "until": until_s,
+                                    "fb_page_id": creds_m3.get("fb_page_id", ""),
+                                    "ig_business_id": creds_m3.get("ig_business_id", ""),
+                                },
+                                timeout=25,
+                            )
+                            resp.raise_for_status()
+                            try:
+                                payload = resp.json()
+                                lista_regs = payload if isinstance(payload, list) else payload.get("data", [])
+                                if isinstance(lista_regs, list) and lista_regs:
+                                    df_wh = pd.DataFrame(lista_regs)
+                                    mapeo_wh = _detectar_mapeo_columnas(df_wh)
+                                    norm_regs, _ = _estandarizar_dataframe_a_registros(
+                                        df_wh, mapeo_wh, fallback_fecha=since_s, fuente_lbl=motor_sel
+                                    )
+                                    cfg["ads_data_app"][marca_activa] = norm_regs
+                                    guardar_datos(db)
+                                    st.success(f"✅ {motor_sel} devolvió {len(norm_regs)} registros estandarizados y graficados.")
+                                    st.rerun()
+                            except Exception:
+                                pass
+                            st.success(f"✅ Escenario {motor_sel} disparado correctamente (HTTP {resp.status_code}).")
+                    except Exception as e:
+                        st.error(f"Error al ejecutar webhook de {motor_sel}: {e}")
 
     # -------------------------------------------------------------------------
-    # VARIANTE D: HOJA DE CÁLCULO (GOOGLE SHEETS DE CUALQUIER CLIENTE)
+    # OPCIÓN 3 (ÚLTIMA PRIORIDAD — UNIFICADA): IMPORTAR EXCEL (.xlsx) O GOOGLE SHEETS
     # -------------------------------------------------------------------------
     else:
-        s1, s2 = st.columns([3.8, 1.2])
-        sheet_url_in = s1.text_input(
-            f"Enlace de Google Sheets para {marca_activa}:",
-            value=cfg_marca.get("sheet_url", ""),
-            placeholder="https://docs.google.com/spreadsheets/d/...",
-            key=f"m5_sh_url_{marca_activa}",
-        )
-        s2.write("")
-        s2.write("")
-        if s2.button("💾 Conectar Sheet", type="primary", use_container_width=True, key=f"m5_sh_save_{marca_activa}"):
-            cfg_marca["sheet_url"] = sheet_url_in.strip()
-            guardar_datos(db)
-            st.cache_data.clear()
-            st.rerun()
+        with st.container(border=True):
+            st.markdown("### 📊 Importar Resultados desde Excel (.xlsx) o Google Sheets")
+            st.info(
+                "Opción alternativa: Úsala si un cliente o colaborador externo ya tiene su reporte armado en hoja de cálculo "
+                "(sin importar el orden de sus columnas). Para máxima velocidad y control, se recomienda el flujo directo en verde."
+            )
 
-        sid = _extraer_sheet_id(cfg_marca.get("sheet_url", ""))
-        if sid:
-            mapa_p = _obtener_mapa_pestanas(sid)
-            lista_p = list(mapa_p.keys()) + ["(Ninguna)", "✍️ Escribir manualmente..."]
-            hs1, hs2, hs3 = st.columns([2, 2, 1])
-            h1_act = cfg_marca.get("hoja_principal", "")
-            idx1 = lista_p.index(h1_act) if h1_act in lista_p else 0
-            sel1 = hs1.selectbox("Pestaña Principal / Tabla:", lista_p, index=idx1, key=f"m5_sh_h1_{marca_activa}")
-            val_h1 = hs1.text_input("Nombre pestaña 1:", value=h1_act, key=f"m5_sh_t1_{marca_activa}") if sel1.startswith("✍️") else ("" if sel1 == "(Ninguna)" else sel1)
+            col_imp_izq, col_imp_der = st.columns(2)
 
-            h2_act = cfg_marca.get("hoja_secundaria", "(Ninguna)")
-            idx2 = lista_p.index(h2_act) if h2_act in lista_p else (len(lista_p) - 2)
-            sel2 = hs2.selectbox("Pestaña Secundaria (Opcional):", lista_p, index=idx2, key=f"m5_sh_h2_{marca_activa}")
-            val_h2 = hs2.text_input("Nombre pestaña 2:", value=h2_act, key=f"m5_sh_t2_{marca_activa}") if sel2.startswith("✍️") else ("" if sel2 == "(Ninguna)" else sel2)
+            # MITAD IZQUIERDA: SUBIR EXCEL / CSV
+            with col_imp_izq:
+                archivo_subido = st.file_uploader(
+                    "Subir archivo Excel (.xlsx) o CSV:",
+                    type=["xlsx", "xls", "csv"],
+                    key=f"m5_uploader_{marca_activa}",
+                )
+                st.download_button(
+                    label="📥 Descargar Plantilla Estándar (.xlsx)",
+                    data=_generar_plantilla_excel_bytes(),
+                    file_name="Plantilla_Resultados_Estandar.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    use_container_width=True,
+                )
 
-            hs3.write("")
-            hs3.write("")
-            if hs3.button("🔄 Cargar", use_container_width=True, key=f"m5_sh_load_{marca_activa}"):
-                cfg_marca["hoja_principal"] = val_h1.strip()
-                cfg_marca["hoja_secundaria"] = val_h2.strip()
-                guardar_datos(db)
-                st.cache_data.clear()
-                st.rerun()
+            # MITAD DERECHA: GOOGLE SHEETS
+            with col_imp_der:
+                sheet_url_in = st.text_input(
+                    "O pega el enlace de Google Sheets (compartido como lector):",
+                    value=cfg_marca.get("sheet_url", ""),
+                    placeholder="https://docs.google.com/spreadsheets/d/...",
+                    key=f"m5_sh_url_{marca_activa}",
+                )
+                if st.button("🔄 Sincronizar Google Sheet", use_container_width=True, key=f"m5_sh_save_{marca_activa}"):
+                    cfg_marca["sheet_url"] = sheet_url_in.strip()
+                    guardar_datos(db)
+                    st.cache_data.clear()
+                    st.rerun()
+
+                sid_ui = _extraer_sheet_id(cfg_marca.get("sheet_url", ""))
+                if sid_ui:
+                    mapa_p = _obtener_mapa_pestanas(sid_ui)
+                    lista_p = list(mapa_p.keys()) + ["(Ninguna)", "✍️ Escribir manualmente..."]
+                    hs1, hs2 = st.columns(2)
+                    h1_act = cfg_marca.get("hoja_principal", "")
+                    idx1 = lista_p.index(h1_act) if h1_act in lista_p else 0
+                    sel1 = hs1.selectbox("Pestaña 1:", lista_p, index=idx1, key=f"m5_sh_h1_{marca_activa}")
+                    val_h1 = hs1.text_input("Nombre pestaña 1:", value=h1_act, key=f"m5_sh_t1_{marca_activa}") if sel1.startswith("✍️") else ("" if sel1 == "(Ninguna)" else sel1)
+
+                    h2_act = cfg_marca.get("hoja_secundaria", "(Ninguna)")
+                    idx2 = lista_p.index(h2_act) if h2_act in lista_p else (len(lista_p) - 2)
+                    sel2 = hs2.selectbox("Pestaña 2 (Opcional):", lista_p, index=idx2, key=f"m5_sh_h2_{marca_activa}")
+                    val_h2 = hs2.text_input("Nombre pestaña 2:", value=h2_act, key=f"m5_sh_t2_{marca_activa}") if sel2.startswith("✍️") else ("" if sel2 == "(Ninguna)" else sel2)
+
+                    if val_h1 != cfg_marca.get("hoja_principal") or val_h2 != cfg_marca.get("hoja_secundaria"):
+                        cfg_marca["hoja_principal"] = val_h1.strip()
+                        cfg_marca["hoja_secundaria"] = val_h2.strip()
+                        guardar_datos(db)
+
+            # MAPEO UNIVERSAL CUANDO SE SUBE UN ARCHIVO EXCEL / CSV
+            if archivo_subido is not None:
+                try:
+                    if archivo_subido.name.lower().endswith(".csv"):
+                        df_excel = pd.read_csv(archivo_subido)
+                    else:
+                        xl_file = pd.ExcelFile(archivo_subido)
+                        hoja_xl = xl_file.sheet_names[0]
+                        if len(xl_file.sheet_names) > 1:
+                            hoja_xl = st.selectbox("Pestaña del Excel a importar:", xl_file.sheet_names, key=f"m5_xl_sheet_{marca_activa}")
+                        df_excel = xl_file.parse(hoja_xl)
+
+                    df_excel = df_excel.dropna(how="all")
+                    cols_archivo = ["(Ninguna)"] + [str(c) for c in df_excel.columns]
+                    mapeo_detectado = _detectar_mapeo_columnas(df_excel, cfg_marca.get("mapeo_columnas", {}))
+
+                    with st.expander("🧩 Estandarizador de Columnas (Auto-detectado • Se guarda para esta marca)", expanded=True):
+                        st.caption("Verifica qué columna de tu archivo corresponde a cada métrica. Una vez procesado, la app recordará el formato de este cliente.")
+                        mapeo_final = {}
+                        campos_lista = list(ESQUEMA_ESTANDAR.keys())
+                        for i in range(0, len(campos_lista), 3):
+                            cols_ui = st.columns(3)
+                            for j in range(3):
+                                if i + j < len(campos_lista):
+                                    campo_k = campos_lista[i + j]
+                                    val_def = mapeo_detectado.get(campo_k, "(Ninguna)")
+                                    idx_def = cols_archivo.index(val_def) if val_def in cols_archivo else 0
+                                    mapeo_final[campo_k] = cols_ui[j].selectbox(
+                                        ETIQUETAS_CAMPOS_STD[campo_k],
+                                        cols_archivo,
+                                        index=idx_def,
+                                        key=f"m5_map_{marca_activa}_{campo_k}",
+                                    )
+
+                        b_imp1, b_imp2 = st.columns([2, 3])
+                        reemplazar_prev = b_imp2.checkbox("Reemplazar datos anteriores de esta marca", value=True, key=f"m5_rep_{marca_activa}")
+                        if b_imp1.button("✅ Procesar y Graficar Excel", type="primary", use_container_width=True, key=f"m5_proc_xl_{marca_activa}"):
+                            cfg_marca["mapeo_columnas"] = mapeo_final
+                            regs_nuevos, asesores_xl = _estandarizar_dataframe_a_registros(
+                                df_excel, mapeo_final, fallback_fecha=since_s, fuente_lbl="Excel / CSV"
+                            )
+                            if not regs_nuevos:
+                                st.warning("No se encontraron filas con valores numéricos. Revisa el mapeo de columnas.")
+                            else:
+                                if reemplazar_prev:
+                                    cfg["ads_data_app"][marca_activa] = regs_nuevos
+                                else:
+                                    cfg["ads_data_app"][marca_activa] = cfg["ads_data_app"].get(marca_activa, []) + regs_nuevos
+
+                                df_r_xl = pd.DataFrame(regs_nuevos)
+                                for mes_k, grp_m in df_r_xl.groupby("MES"):
+                                    et_m = _mes_key_a_etiqueta(mes_k)
+                                    c_sum = int(grp_m["CITAS_ROW"].sum()) if "CITAS_ROW" in grp_m.columns else 0
+                                    v_sum = int(grp_m["VENTAS_ROW"].sum()) if "VENTAS_ROW" in grp_m.columns else 0
+                                    if c_sum > 0 or v_sum > 0 or et_m in asesores_xl:
+                                        crm_m = crm_manual_marca.setdefault(et_m, {"citas": 0, "ventas": 0, "vendedores": []})
+                                        if c_sum > 0:
+                                            crm_m["citas"] = c_sum
+                                        if v_sum > 0:
+                                            crm_m["ventas"] = v_sum
+                                        if et_m in asesores_xl:
+                                            lista_v_xl = []
+                                            for nom_a, vals_a in asesores_xl[et_m].items():
+                                                ef_a = round((vals_a["vend"] / vals_a["asist"]) * 100, 1) if vals_a["asist"] > 0 else 0.0
+                                                lista_v_xl.append({
+                                                    "Vendedor": nom_a,
+                                                    "Asignados / Asistidos": vals_a["asist"],
+                                                    "Vendidos": vals_a["vend"],
+                                                    "Efectividad (%)": ef_a,
+                                                    "Cumple Meta 50%": "✅ Sí" if ef_a >= 50.0 else "⚠️ Bajo Meta",
+                                                })
+                                            crm_m["vendedores"] = lista_v_xl
+
+                                guardar_datos(db)
+                                st.success(f"✅ {len(regs_nuevos)} filas estandarizadas y graficadas correctamente.")
+                                st.rerun()
+                except Exception as e:
+                    st.error(f"Error al leer el archivo: {e}")
 
     # =========================================================================
     # 3. CONSOLIDACIÓN DE DATOS POR MES Y RENDERIZADO DE GRÁFICAS
@@ -1888,14 +1909,13 @@ def render():
     datos_sheets_embudo = {}
     datos_sheets_cont = {}
     sid_activo = _extraer_sheet_id(cfg_marca.get("sheet_url", ""))
-    if sid_activo and modo_sel == "Hoja de Cálculo (Google Sheets)":
+    if sid_activo and tab_actual == "importar":
         try:
             if cfg_marca.get("hoja_principal"):
                 df_p1 = _descargar_hoja_cruda(sid_activo, cfg_marca["hoja_principal"])
                 datos_sheets_embudo = _extraer_datos_hoja_embudo_comercial(df_p1)
                 if not datos_sheets_embudo:
                     datos_sheets_cont = _extraer_datos_hoja_contenido(df_p1, marca_activa)
-                # Si no es formato reporte bloque ni embudo lateral, tratarlo como tabla estándar auto-mapeada
                 if not datos_sheets_embudo and not datos_sheets_cont and len(df_p1) > 1:
                     df_tabla_sh = df_p1.iloc[1:].copy()
                     df_tabla_sh.columns = [str(c) for c in df_p1.iloc[0]]
@@ -2166,6 +2186,6 @@ def render():
 
     else:
         st.info(
-            f"Selecciona tu flujo arriba (**Directo desde la App**, **Cargar Excel / CSV**, **Make / n8n** o **Google Sheets**) "
+            f"Selecciona tu flujo arriba (**Directo desde la App**, **Make / n8n Webhook** o **Importar Excel / Sheets**) "
             f"y descarga o sube los datos de **{marca_activa}** para generar las gráficas."
         )
