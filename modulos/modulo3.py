@@ -332,19 +332,19 @@ def render():
     if "m3_panel_activo" not in st.session_state:
         st.session_state.m3_panel_activo = None
 
-    # CSS para diferenciar el 4to botón ("Importar Excel / Sheets") en tono naranja/ámbar
+    # CSS para el 4to botón ("Importar Excel / Sheets") en tono violeta/ciruela sobrio (sin gris, azul ni chillante)
     st.markdown(
         """
         <style>
         div[data-testid="stHorizontalBlock"]:has(button[kind="secondary"]) > div[data-testid="column"]:nth-of-type(4) button {
-            border-color: #f59e0b !important;
-            color: #fbbf24 !important;
-            background-color: rgba(245, 158, 11, 0.10) !important;
+            border-color: #8b5cf6 !important;
+            color: #c4b5fd !important;
+            background-color: rgba(139, 92, 246, 0.10) !important;
         }
         div[data-testid="stHorizontalBlock"]:has(button[kind="secondary"]) > div[data-testid="column"]:nth-of-type(4) button:hover {
-            border-color: #fbbf24 !important;
-            background-color: rgba(245, 158, 11, 0.22) !important;
-            color: #ffffff !important;
+            border-color: #a78bfa !important;
+            background-color: rgba(139, 92, 246, 0.20) !important;
+            color: #ede9fe !important;
         }
         </style>
         """,
@@ -352,7 +352,7 @@ def render():
     )
 
     # =========================================================================
-    # BARRA DE BOTONES PRINCIPALES (VERDE = RECOMENDADO | NARANJA = RESPALDO EXCEL)
+    # BARRA DE BOTONES PRINCIPALES (VERDE = RECOMENDADO | VIOLETA = RESPALDO EXCEL)
     # =========================================================================
     p_act = st.session_state.m3_panel_activo
     b1, b2, b3, b4 = st.columns(4, gap="small")
@@ -381,10 +381,10 @@ def render():
             st.session_state.m3_panel_activo = None if p_act == "sheets" else "sheets"
             st.rerun()
 
-    st.caption("🟢 **Flujo recomendado (Sincronización directa):** Conecta tus redes y usa Carga por Numerología o Post Individual. &nbsp;|&nbsp; 🟠 **Alternativa externa:** Importar Excel / Sheets.")
+    st.caption("🟢 **Flujo recomendado (Sincronización directa):** Conecta tus redes y usa Carga por Numerología o Post Individual. &nbsp;|&nbsp; 🟣 **Alternativa externa:** Importar Excel / Sheets.")
 
     # =========================================================================
-    # PANEL 1: INTEGRACIONES DE REDES SOCIALES (CON ENLACES DIRECTOS PARA OBTENER IDs/TOKENS)
+    # PANEL 1: INTEGRACIONES DE REDES SOCIALES (SOLO BOTONES DIRECTOS SIN GUÍA EXPUESTA)
     # =========================================================================
     if st.session_state.m3_panel_activo == "redes":
         with st.container(border=True):
@@ -422,37 +422,25 @@ def render():
             st.markdown("---")
             st.markdown("##### ⚙️ Configuración Meta Business Suite (Facebook & Instagram)")
 
-            # Botones directos para sacar Page ID, Instagram ID y Access Token
+            # Botones directos para abrir el portal correspondiente sin revelar pasos técnicos en pantalla
             lk_c1, lk_c2, lk_c3 = st.columns(3, gap="small")
             with lk_c1:
                 st.link_button(
                     "📘 Sacar Facebook Page ID ↗",
                     "https://www.facebook.com/pages/?category=your_pages",
                     use_container_width=True,
-                    help="Entra a tu Página > Información > Transparencia de la página para copiar el Identificador de la página.",
                 )
             with lk_c2:
                 st.link_button(
                     "📸 Sacar Instagram Business ID ↗",
                     "https://business.facebook.com/settings/instagram-accounts",
                     use_container_width=True,
-                    help="En Meta Business Suite > Cuentas de Instagram, copia el ID numérico que aparece debajo del nombre de tu cuenta.",
                 )
             with lk_c3:
                 st.link_button(
                     "🔑 Generar Meta Access Token ↗",
                     "https://developers.facebook.com/tools/explorer/",
                     use_container_width=True,
-                    help="En Graph API Explorer selecciona tu App, marca permisos pages_manage_posts e instagram_content_publish y haz clic en Generate Access Token.",
-                )
-
-            with st.expander("📖 Guía rápida: ¿Cómo copiar cada dato en 30 segundos?", expanded=False):
-                st.markdown(
-                    """
-                    1. **Facebook Page ID:** Abre tu página de Facebook → ve a **Información** → **Transparencia de la página** → copia el número de **Identificador de la página** (ej. `103719365811152`).
-                    2. **Instagram Business ID:** Abre **Meta Business Suite → Configuración → Cuentas de Instagram** (o consulta `me/accounts?fields=instagram_business_account` en Graph API Explorer) y copia el ID numérico (ej. `17841457221702933`).
-                    3. **Meta Graph Access Token:** Entra al enlace **Generar Meta Access Token**, elige tu aplicación de Meta, activa los permisos `pages_manage_posts`, `pages_read_engagement`, `instagram_basic` e `instagram_content_publish`, haz clic en **Generate Access Token** y pégalo abajo.
-                    """
                 )
 
             mc1, mc2, mc3 = st.columns([1.4, 1.4, 1.8])
@@ -657,12 +645,12 @@ def render():
                 st.rerun()
 
     # =========================================================================
-    # PANEL 4: IMPORTAR DESDE EXCEL / GOOGLE SHEETS (ALTERNATIVA NARANJA)
+    # PANEL 4: IMPORTAR DESDE EXCEL / GOOGLE SHEETS (ALTERNATIVA VIOLETA)
     # =========================================================================
     if st.session_state.m3_panel_activo == "sheets":
         with st.container(border=True):
             st.markdown("#### 📊 Importar Parrilla desde Excel (.xlsx) o Google Sheets")
-            st.warning("Opción alternativa: Úsala si un cliente o colaborador externo ya tiene su parrilla armada en hoja de cálculo. Para máxima velocidad y control, se recomienda el flujo directo en verde.")
+            st.info("Opción alternativa: Úsala si un cliente o colaborador externo ya tiene su parrilla armada en hoja de cálculo. Para máxima velocidad y control, se recomienda el flujo directo en verde.")
 
             s_col1, s_col2 = st.columns(2)
             with s_col1:
