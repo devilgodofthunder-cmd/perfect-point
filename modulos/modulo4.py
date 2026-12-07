@@ -1,8 +1,8 @@
-# modulos/modulo4.py
 import io
+import json
 import uuid
 import calendar
-import urllib.parse
+from pathlib import Path
 from datetime import datetime, date, timedelta
 import pandas as pd
 import streamlit as st
@@ -15,30 +15,55 @@ ETAPAS_EVENTO = [
     "🤝 En Junta / Revisión",
     "✅ Aprobado en Ejecución",
     "🏆 Completado / Realizado",
-    "❌ Cancelado"
+    "❌ Cancelado",
 ]
 
 OPCIONES_DECISION = [
     "⏳ Pendiente",
     "✅ Aprobado",
-    "❌ No aprobado"
+    "❌ No aprobado",
 ]
 
 MESES_ES = [
     "", "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
-    "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"
+    "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre",
 ]
 
 
+def _persistir_todo(db):
+    """Guarda en storage y respalda en disco local para evitar pérdida de datos."""
+    try:
+        guardar_datos(db)
+    except Exception:
+        pass
+
+    try:
+        serializado = json.dumps(dict(db), ensure_ascii=False, indent=2)
+        with open("datos_marketing.json", "w", encoding="utf-8") as f:
+            f.write(serializado)
+        backup_dir = Path.home() / ".perfect_point_data"
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        with open(backup_dir / "datos_marketing.json", "w", encoding="utf-8") as f:
+            f.write(serializado)
+    except Exception:
+        pass
+
+
+def _asegurar_stock_marca(db, marca_activa):
+    if "stock_inventario" not in db or not isinstance(db["stock_inventario"], dict):
+        db["stock_inventario"] = {}
+    if marca_activa not in db["stock_inventario"] or not isinstance(db["stock_inventario"][marca_activa], list):
+        db["stock_inventario"][marca_activa] = []
+    return db["stock_inventario"][marca_activa]
+
+
 def _obtener_decision_item(item):
-    """Compatibilidad con ítems creados anteriormente o con el nuevo selector."""
     if "decision" in item and item["decision"] in OPCIONES_DECISION:
         return item["decision"]
     return "✅ Aprobado" if item.get("aprobado") else "⏳ Pendiente"
 
 
 def _calcular_avance_evento(ev):
-    """Calcula el porcentaje de avance considerando ítems aprobados y pagados."""
     etapa = ev.get("etapa", ETAPAS_EVENTO[0])
     if etapa == "🏆 Completado / Realizado":
         return 100.0
@@ -52,7 +77,7 @@ def _calcular_avance_evento(ev):
         mapa_etapas = {
             "📝 Borrador (Para Junta)": 15.0,
             "🤝 En Junta / Revisión": 40.0,
-            "✅ Aprobado en Ejecución": 75.0
+            "✅ Aprobado en Ejecución": 75.0,
         }
         return mapa_etapas.get(etapa, 10.0)
 
@@ -68,7 +93,6 @@ def _calcular_avance_evento(ev):
 
 
 def _formatear_rango_fechas(f_ini_str, f_fin_str):
-    """Formatea si el evento es de 1 día o un rango de varios días."""
     try:
         d1 = datetime.strptime(f_ini_str, "%Y-%m-%d").date()
         d2 = datetime.strptime(f_fin_str, "%Y-%m-%d").date()
@@ -81,14 +105,15 @@ def _formatear_rango_fechas(f_ini_str, f_fin_str):
 
 
 def _calcular_totales_presupuesto(checklist):
-    """Calcula la suma total cotizada, lo aprobado/autorizado en junta y lo ya pagado."""
     total_cotizado = sum(float(i.get("costo", 0)) for i in checklist)
     total_aprobado = sum(
-        float(i.get("costo", 0)) for i in checklist
+        float(i.get("costo", 0))
+        for i in checklist
         if _obtener_decision_item(i) == "✅ Aprobado"
     )
     total_pagado = sum(
-        float(i.get("costo", 0)) for i in checklist
+        float(i.get("costo", 0))
+        for i in checklist
         if i.get("pagado") and _obtener_decision_item(i) != "❌ No aprobado"
     )
     return total_cotizado, total_aprobado, total_pagado
@@ -98,7 +123,6 @@ def _calcular_totales_presupuesto(checklist):
 # GENERACIÓN E IMPORTACIÓN DE PLANTILLA EXCEL (.XLSX)
 # =============================================================================
 def _generar_plantilla_excel_bytes(marca_activa, todas_las_marcas):
-    """Genera en memoria la plantilla Excel lista para compartir y llenar."""
     wb = Workbook()
     ws = wb.active
     ws.title = "Requerimiento Evento"
@@ -117,10 +141,9 @@ def _generar_plantilla_excel_bytes(marca_activa, todas_las_marcas):
         left=Side(style="thin", color="CBD5E1"),
         right=Side(style="thin", color="CBD5E1"),
         top=Side(style="thin", color="CBD5E1"),
-        bottom=Side(style="thin", color="CBD5E1")
+        bottom=Side(style="thin", color="CBD5E1"),
     )
 
-    # Banner instructivo superior
     ws.merge_cells("A1:D1")
     ws["A1"] = f"PLANTILLA DE REQUERIMIENTO DE EVENTO  |  Marcas disponibles: {', '.join(todas_las_marcas)}"
     ws["A1"].fill = fill_note
@@ -128,7 +151,6 @@ def _generar_plantilla_excel_bytes(marca_activa, todas_las_marcas):
     ws["A1"].alignment = Alignment(horizontal="left", vertical="center")
     ws.row_dimensions[1].height = 24
 
-    # SECCIÓN 1: DATOS GENERALES
     ws.merge_cells("A3:D3")
     ws["A3"] = "1. DATOS GENERALES DEL EVENTO"
     ws["A3"].fill = fill_navy
@@ -146,7 +168,7 @@ def _generar_plantilla_excel_bytes(marca_activa, todas_las_marcas):
         ("Horario del Evento:", "10:00 AM a 06:00 PM", "Horario operativo del evento"),
         ("Meta de Ventas Proyectadas (Unidades):", 0, "Número entero de unidades proyectadas"),
         ("Objetivo del Evento:", "", "Ej. Generar 80 cotizaciones en piso y cerrar 15 unidades"),
-        ("Alcance, Ubicación y Detalles Generales:", "", "Ej. Sucursal principal, carpa exterior, exhibición de gama")
+        ("Alcance, Ubicación y Detalles Generales:", "", "Ej. Sucursal principal, carpa exterior, exhibición de gama"),
     ]
 
     r_idx = 4
@@ -168,7 +190,6 @@ def _generar_plantilla_excel_bytes(marca_activa, todas_las_marcas):
         c_hint.border = borde
         r_idx += 1
 
-    # SECCIÓN 2: LOGÍSTICA INTERNA Y DINÁMICAS (OPCIONAL)
     r_idx += 1
     ws.merge_cells(start_row=r_idx, start_column=1, end_row=r_idx, end_column=4)
     ws.cell(row=r_idx, column=1, value="2. LOGÍSTICA INTERNA Y DINÁMICAS (Opcional - Llenar solo si incluye logística)").fill = fill_slate
@@ -180,7 +201,7 @@ def _generar_plantilla_excel_bytes(marca_activa, todas_las_marcas):
         ("¿Incluir Logística Interna en el Brief? (Sí / No):", "No", "Escribe 'Sí' si deseas incluir horarios de comida, descansos y dinámicas"),
         ("Dinámicas Internas del Evento:", "", "Ej. Pruebas de manejo, tómbola de regalos, dinámica de cierre en piso"),
         ("Horarios de Comida y Descanso del Equipo:", "", "Ej. Comida escalonada 2:00 PM a 3:00 PM, descansos de 15 min"),
-        ("Elementos Externos / Edecanes / Dinámica Externa:", "", "Ej. 2 edecanes de 11:00 AM a 5:00 PM, volanteo exterior, animador")
+        ("Elementos Externos / Edecanes / Dinámica Externa:", "", "Ej. 2 edecanes de 11:00 AM a 5:00 PM, volanteo exterior, animador"),
     ]
 
     for lbl, val_def, hint in campos_sec2:
@@ -201,7 +222,6 @@ def _generar_plantilla_excel_bytes(marca_activa, todas_las_marcas):
         c_hint.border = borde
         r_idx += 1
 
-    # SECCIÓN 3: CHECKLIST Y PRESUPUESTO DESGLOSADO
     r_idx += 1
     ws.merge_cells(start_row=r_idx, start_column=1, end_row=r_idx, end_column=4)
     ws.cell(row=r_idx, column=1, value="3. CHECKLIST DE REQUERIMIENTOS Y PRESUPUESTO DESGLOSADO").fill = fill_navy
@@ -213,7 +233,7 @@ def _generar_plantilla_excel_bytes(marca_activa, todas_las_marcas):
         "Concepto / Material / Servicio",
         "Costo Estimado ($)",
         "Nota / Estatus de Stock (Ej. Hay en stock)",
-        "Responsable"
+        "Responsable",
     ]
     ws.row_dimensions[r_idx].height = 22
     for c_i, h_txt in enumerate(headers_chk, 1):
@@ -236,7 +256,6 @@ def _generar_plantilla_excel_bytes(marca_activa, todas_las_marcas):
         r_idx += 1
     fila_fin_items = r_idx - 1
 
-    # Fila de Suma Total automática en Excel
     ws.row_dimensions[r_idx].height = 24
     c_tot_lbl = ws.cell(row=r_idx, column=1, value="PRESUPUESTO TOTAL COTIZADO:")
     c_tot_lbl.font = Font(bold=True, color="0F172A", size=11)
@@ -260,7 +279,6 @@ def _generar_plantilla_excel_bytes(marca_activa, todas_las_marcas):
 
 
 def _parsear_fecha_excel(val_raw, fallback_date):
-    """Convierte fechas de Excel (Timestamp, DD/MM/YYYY o YYYY-MM-DD) a YYYY-MM-DD."""
     if val_raw is None or str(val_raw).strip() == "":
         return fallback_date.strftime("%Y-%m-%d")
     if isinstance(val_raw, (datetime, date, pd.Timestamp)):
@@ -273,7 +291,6 @@ def _parsear_fecha_excel(val_raw, fallback_date):
 
 
 def _importar_evento_desde_excel(archivo_xlsx, todas_las_marcas, marca_activa):
-    """Lee la plantilla llena de Excel y devuelve el diccionario listo para guardar."""
     df = pd.read_excel(archivo_xlsx, header=None).fillna("")
     matriz = df.values.tolist()
 
@@ -366,7 +383,7 @@ def _importar_evento_desde_excel(archivo_xlsx, todas_las_marcas, marca_activa):
                 "responsable": resp_val or "Por asignar",
                 "decision": "⏳ Pendiente",
                 "aprobado": False,
-                "pagado": False
+                "pagado": False,
             })
 
     return {
@@ -386,19 +403,95 @@ def _importar_evento_desde_excel(archivo_xlsx, todas_las_marcas, marca_activa):
         "dinamicas_internas": din_internas,
         "horarios_comida": hor_comida,
         "elementos_externos": elem_externos,
-        "checklist": checklist
+        "checklist": checklist,
     }
+
+
+# =============================================================================
+# GESTIÓN DE STOCK DISPONIBLE (CONECTADO CON MÓDULO 1 PRESUPUESTO)
+# =============================================================================
+def _render_apartado_stock_disponible(db, marca_activa):
+    lista_stock = _asegurar_stock_marca(db, marca_activa)
+
+    st.markdown("### 📦 Stock disponible")
+    st.caption(
+        "Aquí se reflejan automáticamente los materiales comprados desde **Presupuestos (Módulo 1)** "
+        "y puedes descontar las piezas utilizadas en cada evento para saber cuándo pedir más."
+    )
+
+    with st.container(border=True):
+        st.markdown("**➕ Registrar / Ajustar artículo manualmente**")
+        a1, a2, a3, a4, a5 = st.columns([2.2, 1.1, 1.1, 1.1, 1.0])
+        art_nom = a1.text_input("Artículo:", placeholder="Ej. Flyers / Tazas / Portagafetes", key="m4_stk_nom")
+        art_cant = a2.number_input("Cantidad:", min_value=1, step=10, value=50, key="m4_stk_cant")
+        art_uni = a3.selectbox("Unidad:", ["piezas", "paquetes", "cajas", "kits", "metros"], key="m4_stk_uni")
+        art_min = a4.number_input("Alerta mín.:", min_value=0, step=10, value=50, key="m4_stk_min")
+        a5.write("")
+        a5.write("")
+        if a5.button("Guardar", key="m4_btn_add_stk", use_container_width=True):
+            if art_nom.strip():
+                ahora_str = datetime.now().strftime("%d/%m/%Y %H:%M")
+                existente = next((x for x in lista_stock if x.get("articulo", "").strip().lower() == art_nom.strip().lower()), None)
+                if existente:
+                    existente["cantidad"] = int(existente.get("cantidad", 0)) + int(art_cant)
+                    existente["unidad"] = art_uni
+                    existente["minimo_alerta"] = int(art_min)
+                    existente["ultima_actualizacion"] = ahora_str
+                else:
+                    lista_stock.append({
+                        "articulo": art_nom.strip(),
+                        "cantidad": int(art_cant),
+                        "unidad": art_uni,
+                        "minimo_alerta": int(art_min),
+                        "ultima_actualizacion": ahora_str,
+                        "historial": [],
+                    })
+                _persistir_todo(db)
+                st.success(f"Stock de '{art_nom.strip()}' actualizado.")
+                st.rerun()
+
+    if not lista_stock:
+        st.info("No hay artículos en stock todavía. Cuando registres un pago en Presupuesto marcando 'Sumar a Stock', aparecerá aquí.")
+        return
+
+    for idx, item in enumerate(lista_stock):
+        cant_actual = int(item.get("cantidad", 0))
+        min_alerta = int(item.get("minimo_alerta", 50))
+        unidad = item.get("unidad", "piezas")
+        bajo = cant_actual <= min_alerta
+
+        with st.container(border=True):
+            c1, c2, c3, c4 = st.columns([2.6, 1.3, 1.3, 0.7])
+            estado_badge = "🔴 **Pedir más (stock bajo)**" if bajo else "🟢 **Disponible**"
+            c1.markdown(f"**{item['articulo']}** — **{cant_actual:,} {unidad}**")
+            c1.caption(f"{estado_badge} • Mínimo sugerido: {min_alerta} {unidad}")
+
+            usar_cant = c2.number_input(
+                "Usar en evento:",
+                min_value=1,
+                max_value=max(1, cant_actual),
+                value=min(10, max(1, cant_actual)),
+                step=5,
+                key=f"m4_use_qty_{idx}",
+            )
+            c3.write("")
+            if c3.button("➖ Descontar uso", key=f"m4_btn_use_{idx}", disabled=(cant_actual <= 0), use_container_width=True):
+                item["cantidad"] = max(0, cant_actual - int(usar_cant))
+                item["ultima_actualizacion"] = datetime.now().strftime("%d/%m/%Y %H:%M")
+                _persistir_todo(db)
+                st.rerun()
+
+            c4.write("")
+            if c4.button("🗑️", key=f"m4_del_stk_{idx}", help="Eliminar artículo del stock"):
+                lista_stock.pop(idx)
+                _persistir_todo(db)
+                st.rerun()
 
 
 # =============================================================================
 # GENERADOR DE DOCUMENTO BRIEF EJECUTIVO
 # =============================================================================
 def _generar_html_brief(ev):
-    """
-    Genera el documento HTML ejecutivo del Requerimiento de Evento.
-    Muestra primero el Checklist de Requerimientos y Presupuesto Desglosado,
-    y en la parte inferior el Objetivo y Alcance / Logística del evento.
-    """
     avance = _calcular_avance_evento(ev)
     rango_fechas = _formatear_rango_fechas(ev.get("fecha_inicio", ""), ev.get("fecha_fin", ""))
     marcas_lista = ev.get("marcas", [])
@@ -408,7 +501,6 @@ def _generar_html_brief(ev):
 
     total_cotizado, total_autorizado, total_pagado = _calcular_totales_presupuesto(checklist)
 
-    # Bloque condicional de Logística Interna y Dinámicas dentro de Alcance
     alcance_base = ev.get("descripcion", "").strip() or "Sin descripción adicional."
     logistica_html = ""
     if ev.get("incluir_logistica"):
@@ -495,7 +587,7 @@ def _generar_html_brief(ev):
         </div>
         """
 
-    html_doc = f"""
+    return f"""
     <!DOCTYPE html>
     <html lang="es">
     <head>
@@ -597,19 +689,9 @@ def _generar_html_brief(ev):
             color: #64748B;
             margin-bottom: 6px;
         }}
-        .kpi-box-auth .kpi-title {{
-            color: #94A3B8;
-        }}
-        .kpi-value {{
-            font-size: 24px;
-            font-weight: 800;
-            color: #0F172A;
-        }}
-        .kpi-box-auth .kpi-value {{
-            font-size: 26px;
-            font-weight: 800;
-            color: #38BDF8;
-        }}
+        .kpi-box-auth .kpi-title {{ color: #94A3B8; }}
+        .kpi-value {{ font-size: 24px; font-weight: 800; color: #0F172A; }}
+        .kpi-box-auth .kpi-value {{ font-size: 26px; font-weight: 800; color: #38BDF8; }}
         .checklist-box {{
             background-color: #F8FAFC;
             border: 1px solid #CBD5E1;
@@ -634,15 +716,8 @@ def _generar_html_brief(ev):
             align-items: center;
             margin-bottom: 18px;
         }}
-        .banner-status h3 {{
-            margin: 0;
-            font-size: 18px;
-        }}
-        .banner-status .pct {{
-            font-size: 22px;
-            font-weight: 800;
-            color: #38BDF8;
-        }}
+        .banner-status h3 {{ margin: 0; font-size: 18px; }}
+        .banner-status .pct {{ font-size: 22px; font-weight: 800; color: #38BDF8; }}
         .grid-2 {{
             display: grid;
             grid-template-columns: 1fr 1fr;
@@ -664,17 +739,8 @@ def _generar_html_brief(ev):
             border-bottom: 1px solid #E2E8F0;
             padding-bottom: 6px;
         }}
-        .card p {{
-            margin: 0;
-            font-size: 13.5px;
-            line-height: 1.55;
-            color: #334155;
-        }}
-        .budget-table {{
-            width: 100%;
-            border-collapse: collapse;
-            font-size: 13.5px;
-        }}
+        .card p {{ margin: 0; font-size: 13.5px; line-height: 1.55; color: #334155; }}
+        .budget-table {{ width: 100%; border-collapse: collapse; font-size: 13.5px; }}
         .budget-table th {{
             text-align: left;
             color: #475569;
@@ -684,11 +750,7 @@ def _generar_html_brief(ev):
             text-transform: uppercase;
             letter-spacing: 0.5px;
         }}
-        .budget-table td {{
-            padding: 10px 6px;
-            border-bottom: 1px solid #E2E8F0;
-            vertical-align: middle;
-        }}
+        .budget-table td {{ padding: 10px 6px; border-bottom: 1px solid #E2E8F0; vertical-align: middle; }}
         .totals-bar {{
             margin-top: 18px;
             padding-top: 14px;
@@ -699,16 +761,8 @@ def _generar_html_brief(ev):
             flex-wrap: wrap;
             gap: 12px;
         }}
-        .totals-right {{
-            display: flex;
-            flex-direction: column;
-            align-items: flex-end;
-            gap: 6px;
-        }}
-        .tot-sub {{
-            font-size: 15px;
-            color: #334155;
-        }}
+        .totals-right {{ display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }}
+        .tot-sub {{ font-size: 15px; color: #334155; }}
         .tot-auth {{
             background-color: #0F172A;
             color: #FFFFFF;
@@ -718,13 +772,7 @@ def _generar_html_brief(ev):
             font-weight: 800;
             letter-spacing: 0.3px;
         }}
-        .badge {{
-            font-size: 11px;
-            padding: 3px 8px;
-            border-radius: 6px;
-            font-weight: 600;
-            display: inline-block;
-        }}
+        .badge {{ font-size: 11px; padding: 3px 8px; border-radius: 6px; font-weight: 600; display: inline-block; }}
         .badge-paid {{ background: #DCFCE7; color: #166534; }}
         .badge-app {{ background: #DBEAFE; color: #1E40AF; }}
         .badge-rej {{ background: #FEE2E2; color: #991B1B; }}
@@ -790,11 +838,9 @@ def _generar_html_brief(ev):
     </body>
     </html>
     """
-    return html_doc
 
 
 def _render_editor_checklist_y_presupuesto(db, ev_actual, prefijo_key="int"):
-    """Lista editable de requerimientos, costos, notas de stock, estatus y suma total."""
     id_ev = ev_actual["id"]
     checklist = ev_actual.setdefault("checklist", [])
 
@@ -809,7 +855,7 @@ def _render_editor_checklist_y_presupuesto(db, ev_actual, prefijo_key="int"):
         nuevo_item_resp = add4.text_input("Responsable:", placeholder="Ej. Compras / Mkt", key=f"{prefijo_key}_new_res_{id_ev}")
         add5.write("")
         add5.write("")
-        if add5.button("➕ Añadir", type="primary", key=f"{prefijo_key}_btn_add_{id_ev}", width="stretch"):
+        if add5.button("➕ Añadir", type="primary", key=f"{prefijo_key}_btn_add_{id_ev}", use_container_width=True):
             if nuevo_item_nom.strip():
                 checklist.append({
                     "id": uuid.uuid4().hex[:6],
@@ -819,9 +865,9 @@ def _render_editor_checklist_y_presupuesto(db, ev_actual, prefijo_key="int"):
                     "responsable": nuevo_item_resp.strip() or "Por asignar",
                     "decision": "⏳ Pendiente",
                     "aprobado": False,
-                    "pagado": False
+                    "pagado": False,
                 })
-                guardar_datos(db)
+                _persistir_todo(db)
                 st.rerun()
 
     if checklist:
@@ -865,11 +911,11 @@ def _render_editor_checklist_y_presupuesto(db, ev_actual, prefijo_key="int"):
                 OPCIONES_DECISION,
                 index=OPCIONES_DECISION.index(dec_actual),
                 label_visibility="collapsed",
-                key=f"{prefijo_key}_dec_{id_ev}_{it_id}"
+                key=f"{prefijo_key}_dec_{id_ev}_{it_id}",
             )
             if dec_edit != dec_actual:
                 item["decision"] = dec_edit
-                item["aprobado"] = (dec_edit == "✅ Aprobado")
+                item["aprobado"] = dec_edit == "✅ Aprobado"
                 if dec_edit == "❌ No aprobado":
                     item["pagado"] = False
                 hubo_cambio_check = True
@@ -884,11 +930,11 @@ def _render_editor_checklist_y_presupuesto(db, ev_actual, prefijo_key="int"):
 
             if c_del.button("🗑️", key=f"{prefijo_key}_del_{id_ev}_{it_id}"):
                 checklist.pop(idx)
-                guardar_datos(db)
+                _persistir_todo(db)
                 st.rerun()
 
         if hubo_cambio_check:
-            guardar_datos(db)
+            _persistir_todo(db)
             st.rerun()
 
         total_cotizado, total_autorizado, total_pagado = _calcular_totales_presupuesto(checklist)
@@ -913,7 +959,6 @@ def _render_editor_checklist_y_presupuesto(db, ev_actual, prefijo_key="int"):
 
 
 def _render_calendario_anual(eventos_marca, marca_activa):
-    """Renderiza una vista visual de los 12 meses del año con los eventos próximos y pasados."""
     st.markdown("### 📅 Calendario Anual de Eventos")
 
     anio_sel = st.selectbox("Selecciona el año a visualizar:", [2025, 2026, 2027], index=1)
@@ -1028,7 +1073,6 @@ def _render_calendario_anual(eventos_marca, marca_activa):
 
 
 def render_portal_externo():
-    """Respaldo por compatibilidad si se accede vía parámetro URL."""
     render()
 
 
@@ -1047,206 +1091,260 @@ def render():
 
     if "borrador_items_evento" not in st.session_state:
         st.session_state.borrador_items_evento = []
+    if "m4_vista_activa" not in st.session_state:
+        st.session_state.m4_vista_activa = "requerimientos"
+    if "m4_mostrar_nuevo_ev" not in st.session_state:
+        st.session_state.m4_mostrar_nuevo_ev = False
+
+    lista_stock = _asegurar_stock_marca(db, marca_activa)
+    total_articulos_stock = len(lista_stock)
+    bajos_stock = sum(1 for x in lista_stock if int(x.get("cantidad", 0)) <= int(x.get("minimo_alerta", 50)))
 
     # =========================================================================
-    # BLOQUE SUPERIOR: DESCARGAR PLANTILLA EXCEL Y SUBIR PLANTILLA LLENA
+    # BLOQUE SUPERIOR: PLANTILLAS EXCEL (IZQUIERDA) + STOCK DISPONIBLE DISCRETO (DERECHA)
     # =========================================================================
-    with st.container(border=True):
-        st.markdown("**📊 Solicitud Externa vía Hoja de Cálculo (Excel)**")
-        st.caption("Descarga la plantilla en Excel, envíala para que la llenen con sus requerimientos y costos, y súbela aquí para cargar el evento automáticamente.")
+    col_excel, col_stock_side = st.columns([2.55, 1.15], gap="medium")
 
-        ex_c1, ex_c2 = st.columns([1.2, 2.3], gap="medium")
+    with col_excel:
+        with st.container(border=True):
+            st.markdown("**📊 Solicitud Externa vía Hoja de Cálculo (Excel)**")
+            st.caption("Descarga la plantilla en Excel, envíala para que la llenen y súbela aquí para cargar el evento.")
 
-        with ex_c1:
-            st.write("")
-            plantilla_bytes = _generar_plantilla_excel_bytes(marca_activa, todas_las_marcas)
-            st.download_button(
-                label="📥 1. Descargar Plantilla Excel",
-                data=plantilla_bytes,
-                file_name=f"Plantilla_Evento_{marca_activa.replace(' ', '_')}.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                width="stretch"
-            )
+            ex_c1, ex_c2 = st.columns([1.15, 2.05], gap="small")
+            with ex_c1:
+                st.write("")
+                plantilla_bytes = _generar_plantilla_excel_bytes(marca_activa, todas_las_marcas)
+                st.download_button(
+                    label="📥 Plantilla Excel",
+                    data=plantilla_bytes,
+                    file_name=f"Plantilla_Evento_{marca_activa.replace(' ', '_')}.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    use_container_width=True,
+                )
 
-        with ex_c2:
-            archivo_excel_subido = st.file_uploader(
-                "📤 2. Subir Plantilla de Excel llena (.xlsx):",
-                type=["xlsx"],
-                key=f"up_excel_evento_{marca_activa}"
-            )
-            if archivo_excel_subido is not None:
-                if st.button("🚀 Importar Evento desde Excel", type="primary", key=f"btn_imp_excel_{marca_activa}"):
-                    try:
-                        evento_importado = _importar_evento_desde_excel(
-                            archivo_excel_subido,
-                            todas_las_marcas,
-                            marca_activa
-                        )
-                        db["eventos"].append(evento_importado)
-                        guardar_datos(db)
-                        st.success(f"✅ Evento '{evento_importado['nombre']}' importado con {len(evento_importado['checklist'])} concepto(s) de presupuesto.")
-                        st.rerun()
-                    except Exception as e:
-                        st.error(f"No se pudo importar el Excel: {e}")
+            with ex_c2:
+                archivo_excel_subido = st.file_uploader(
+                    "Subir Excel lleno (.xlsx):",
+                    type=["xlsx"],
+                    key=f"up_excel_evento_{marca_activa}",
+                )
+                if archivo_excel_subido is not None:
+                    if st.button("🚀 Importar Excel", type="primary", key=f"btn_imp_excel_{marca_activa}", use_container_width=True):
+                        try:
+                            evento_importado = _importar_evento_desde_excel(
+                                archivo_excel_subido,
+                                todas_las_marcas,
+                                marca_activa,
+                            )
+                            db["eventos"].append(evento_importado)
+                            _persistir_todo(db)
+                            st.success(f"✅ Evento '{evento_importado['nombre']}' importado.")
+                            st.rerun()
+                        except Exception as e:
+                            st.error(f"No se pudo importar el Excel: {e}")
 
-    eventos_marca = [ev for ev in db["eventos"] if marca_activa in ev.get("marcas", [])]
+    with col_stock_side:
+        with st.container(border=True):
+            st.markdown("**📦 Stock disponible**")
+            if total_articulos_stock == 0:
+                st.caption("Sin artículos aún")
+            else:
+                resumen_corto = ", ".join(
+                    f"{it['articulo']}: {int(it.get('cantidad', 0))}" for it in lista_stock[:2]
+                )
+                st.caption(resumen_corto + ("..." if total_articulos_stock > 2 else ""))
+                if bajos_stock > 0:
+                    st.caption(f"🔴 {bajos_stock} artículo(s) por resurtir")
+                else:
+                    st.caption(f"🟢 {total_articulos_stock} artículo(s) listos")
 
-    vista = st.radio(
-        "Sección de Eventos:",
-        ["📋 Requerimientos, Checklist y Presupuesto", "📅 Calendario Anual de Eventos"],
-        horizontal=True
-    )
+            lbl_stk_btn = "▾ 📦 Ver / Descontar stock" if st.session_state.m4_vista_activa == "stock" else "📦 Stock disponible"
+            if st.button(lbl_stk_btn, key="btn_side_stock_disp", use_container_width=True):
+                st.session_state.m4_vista_activa = "requerimientos" if st.session_state.m4_vista_activa == "stock" else "stock"
+                st.rerun()
+
+    # =========================================================================
+    # BOTONES DE NAVEGACIÓN PRINCIPAL DEL MÓDULO 4
+    # =========================================================================
+    v_act = st.session_state.m4_vista_activa
+    nv1, nv2, nv3, nv4 = st.columns(4, gap="small")
+    with nv1:
+        lbl_req = "▾ 📋 Requerimientos" if v_act == "requerimientos" else "📋 Requerimientos"
+        if st.button(lbl_req, key="btn_m4_nav_req", use_container_width=True):
+            st.session_state.m4_vista_activa = "requerimientos"
+            st.rerun()
+    with nv2:
+        lbl_cal = "▾ 📅 Calendario Anual" if v_act == "calendario" else "📅 Calendario Anual"
+        if st.button(lbl_cal, key="btn_m4_nav_cal", use_container_width=True):
+            st.session_state.m4_vista_activa = "calendario"
+            st.rerun()
+    with nv3:
+        lbl_st = "▾ 📦 Stock disponible" if v_act == "stock" else "📦 Stock disponible"
+        if st.button(lbl_st, key="btn_m4_nav_stk", use_container_width=True):
+            st.session_state.m4_vista_activa = "stock"
+            st.rerun()
+    with nv4:
+        lbl_new = "▾ ➕ Nuevo evento" if st.session_state.m4_mostrar_nuevo_ev else "➕ Nuevo evento"
+        if st.button(lbl_new, key="btn_m4_nav_new", use_container_width=True):
+            st.session_state.m4_vista_activa = "requerimientos"
+            st.session_state.m4_mostrar_nuevo_ev = not st.session_state.m4_mostrar_nuevo_ev
+            st.rerun()
 
     st.markdown("---")
 
-    if vista.startswith("📅"):
+    eventos_marca = [ev for ev in db["eventos"] if marca_activa in ev.get("marcas", [])]
+
+    if st.session_state.m4_vista_activa == "calendario":
         _render_calendario_anual(eventos_marca, marca_activa)
         return
 
+    if st.session_state.m4_vista_activa == "stock":
+        _render_apartado_stock_disponible(db, marca_activa)
+        return
+
     # =========================================================================
-    # SECCIÓN 1: CREAR NUEVO REQUERIMIENTO MANUAL (CON LOGÍSTICA CONDICIONAL)
+    # SECCIÓN 1: CREAR NUEVO REQUERIMIENTO MANUAL
     # =========================================================================
-    mantener_abierto = (len(eventos_marca) == 0) or (len(st.session_state.borrador_items_evento) > 0)
+    if st.session_state.m4_mostrar_nuevo_ev or len(st.session_state.borrador_items_evento) > 0:
+        with st.container(border=True):
+            st.markdown("#### ➕ Crear Nuevo Requerimiento de Evento")
+            c1, c2 = st.columns(2)
+            nombre_ev = c1.text_input("Nombre del evento:", placeholder="Ej. Rodada Nocturna / Open House Fin de Mes", key="new_ev_nom")
+            marcas_ev = c2.multiselect(
+                "Marcas asociadas a este evento:",
+                todas_las_marcas,
+                default=[marca_activa],
+                help="Si seleccionas varias marcas, el evento aparecerá automáticamente al consultar cualquiera de ellas.",
+                key="new_ev_marcas",
+            )
 
-    with st.expander("➕ Crear Nuevo Requerimiento de Evento (Iniciar Borrador)", expanded=mantener_abierto):
-        c1, c2 = st.columns(2)
-        nombre_ev = c1.text_input("Nombre del evento:", placeholder="Ej. Rodada Nocturna / Open House Fin de Mes", key="new_ev_nom")
-        marcas_ev = c2.multiselect(
-            "Marcas asociadas a este evento:",
-            todas_las_marcas,
-            default=[marca_activa],
-            help="Si seleccionas varias marcas, el evento aparecerá automáticamente al consultar cualquiera de ellas.",
-            key="new_ev_marcas"
-        )
+            c3, c4, c5 = st.columns(3)
+            solicitante_ev = c3.text_input("¿Quién lo solicita?", placeholder="Ej. Gerencia de Ventas / Dirección", key="new_ev_sol")
+            resp_mkt_ev = c4.text_input("Responsable Marketing:", value="Área de Marketing", key="new_ev_resp")
+            etapa_inicial = c5.selectbox("Etapa inicial:", ETAPAS_EVENTO, index=0, key="new_ev_etapa")
 
-        c3, c4, c5 = st.columns(3)
-        solicitante_ev = c3.text_input("¿Quién lo solicita?", placeholder="Ej. Gerencia de Ventas / Dirección", key="new_ev_sol")
-        resp_mkt_ev = c4.text_input("Responsable Marketing:", value="Área de Marketing", key="new_ev_resp")
-        etapa_inicial = c5.selectbox("Etapa inicial:", ETAPAS_EVENTO, index=0, key="new_ev_etapa")
+            f1, f2, f3, f4 = st.columns(4)
+            fecha_ini = f1.date_input("Fecha de inicio:", value=date.today() + timedelta(days=7), key="new_ev_fi")
+            fecha_fin = f2.date_input("Fecha de término:", value=date.today() + timedelta(days=7), key="new_ev_ff")
+            horario_ev = f3.text_input("Horario del evento:", placeholder="Ej. 10:00 AM a 06:00 PM", key="new_ev_hor")
+            ventas_proy_ev = f4.number_input("Ventas proyectadas (unidades):", min_value=0, step=1, key="new_ev_vta")
 
-        f1, f2, f3, f4 = st.columns(4)
-        fecha_ini = f1.date_input("Fecha de inicio:", value=date.today() + timedelta(days=7), key="new_ev_fi")
-        fecha_fin = f2.date_input("Fecha de término:", value=date.today() + timedelta(days=7), key="new_ev_ff")
-        horario_ev = f3.text_input("Horario del evento:", placeholder="Ej. 10:00 AM a 06:00 PM", key="new_ev_hor")
-        ventas_proy_ev = f4.number_input("Ventas proyectadas (unidades):", min_value=0, step=1, key="new_ev_vta")
+            obj_ev = st.text_area("Objetivo del evento:", height=75, placeholder="Ej. Generar 80 cotizaciones en piso y cerrar 15 unidades durante el fin de semana...", key="new_ev_obj")
+            desc_ev = st.text_area("Alcance, ubicación y detalles generales:", height=75, placeholder="Ej. Sucursal principal, carpa exterior, exhibición de modelos nuevos...", key="new_ev_desc")
 
-        obj_ev = st.text_area("Objetivo del evento:", height=75, placeholder="Ej. Generar 80 cotizaciones en piso y cerrar 15 unidades durante el fin de semana...", key="new_ev_obj")
-        desc_ev = st.text_area("Alcance, ubicación y detalles generales:", height=75, placeholder="Ej. Sucursal principal, carpa exterior, exhibición de modelos nuevos...", key="new_ev_desc")
+            incluir_log_new = st.checkbox(
+                "📋 Incluir detalles de logística interna y dinámicas del evento (comidas, descansos, edecanes, dinámica externa)",
+                value=False,
+                key="new_ev_inc_log",
+            )
 
-        # --- APARTADO CONDICIONAL DE LOGÍSTICA INTERNA Y DINÁMICAS ---
-        incluir_log_new = st.checkbox(
-            "📋 Incluir detalles de logística interna y dinámicas del evento (comidas, descansos, edecanes, dinámica externa)",
-            value=False,
-            key="new_ev_inc_log"
-        )
+            din_internas_new = ""
+            hor_comida_new = ""
+            elem_externos_new = ""
 
-        din_internas_new = ""
-        hor_comida_new = ""
-        elem_externos_new = ""
+            if incluir_log_new:
+                with st.container(border=True):
+                    st.markdown("**⚙️ Logística Interna y Dinámicas del Evento**")
+                    din_internas_new = st.text_area(
+                        "Dinámicas internas del evento:",
+                        height=65,
+                        placeholder="Ej. Pruebas de manejo en circuito controlado, tómbola de regalos por cotización, dinámica de cierre en piso...",
+                        key="new_ev_din_int",
+                    )
+                    l_c1, l_c2 = st.columns(2)
+                    hor_comida_new = l_c1.text_area(
+                        "Horarios de comida y descanso:",
+                        height=65,
+                        placeholder="Ej. Turno comida escalonado 2:00 PM a 3:00 PM (Grupo A) y 3:00 PM a 4:00 PM (Grupo B), descansos de 15 min...",
+                        key="new_ev_hor_com",
+                    )
+                    elem_externos_new = l_c2.text_area(
+                        "Elementos externos / Edecanes / Dinámica externa:",
+                        height=65,
+                        placeholder="Ej. 2 edecanes de 11:00 AM a 5:00 PM, volanteo en crucero principal, perifoneo y animador...",
+                        key="new_ev_elem_ext",
+                    )
 
-        if incluir_log_new:
-            with st.container(border=True):
-                st.markdown("**⚙️ Logística Interna y Dinámicas del Evento**")
-                din_internas_new = st.text_area(
-                    "Dinámicas internas del evento:",
-                    height=65,
-                    placeholder="Ej. Pruebas de manejo en circuito controlado, tómbola de regalos por cotización, dinámica de cierre en piso...",
-                    key="new_ev_din_int"
-                )
-                l_c1, l_c2 = st.columns(2)
-                hor_comida_new = l_c1.text_area(
-                    "Horarios de comida y descanso:",
-                    height=65,
-                    placeholder="Ej. Turno comida escalonado 2:00 PM a 3:00 PM (Grupo A) y 3:00 PM a 4:00 PM (Grupo B), descansos de 15 min...",
-                    key="new_ev_hor_com"
-                )
-                elem_externos_new = l_c2.text_area(
-                    "Elementos externos / Edecanes / Dinámica externa:",
-                    height=65,
-                    placeholder="Ej. 2 edecanes de 11:00 AM a 5:00 PM, volanteo en crucero principal, perifoneo y animador...",
-                    key="new_ev_elem_ext"
-                )
+            st.markdown("---")
+            st.markdown("**💰 Lista de Requerimientos y Costos del Evento (Borrador)**")
+            st.caption("Agrega aquí los materiales o servicios que se necesitarán para sumar el presupuesto estimado antes de guardar.")
 
-        # Listado de requerimientos y costos dentro del borrador
-        st.markdown("---")
-        st.markdown("**💰 Lista de Requerimientos y Costos del Evento (Borrador)**")
-        st.caption("Agrega aquí los materiales o servicios que se necesitarán para sumar el presupuesto estimado antes de guardar.")
+            b1, b2, b3, b4, b5 = st.columns([2.5, 1.3, 2, 1.8, 1.1])
+            borr_nom = b1.text_input("Concepto:", placeholder="Ej. Tazas / Portagafetes / Edecán", key="borr_it_nom")
+            borr_cos = b2.number_input("Costo ($):", min_value=0.0, step=50.0, key="borr_it_cos")
+            borr_not = b3.text_input("Nota / Stock:", placeholder="Ej. Hay en stock", key="borr_it_not")
+            borr_res = b4.text_input("Responsable:", placeholder="Ej. Compras / Mkt", key="borr_it_res")
+            b5.write("")
+            b5.write("")
+            if b5.button("➕ Agregar", key="btn_add_borr_item", use_container_width=True):
+                if borr_nom.strip():
+                    st.session_state.borrador_items_evento.append({
+                        "id": uuid.uuid4().hex[:6],
+                        "concepto": borr_nom.strip(),
+                        "costo": borr_cos,
+                        "nota": borr_not.strip(),
+                        "responsable": borr_res.strip() or "Por asignar",
+                        "decision": "⏳ Pendiente",
+                        "aprobado": False,
+                        "pagado": False,
+                    })
+                    st.rerun()
+                else:
+                    st.warning("Escribe el nombre del concepto antes de agregarlo.")
 
-        b1, b2, b3, b4, b5 = st.columns([2.5, 1.3, 2, 1.8, 1.1])
-        borr_nom = b1.text_input("Concepto:", placeholder="Ej. Tazas / Portagafetes / Edecán", key="borr_it_nom")
-        borr_cos = b2.number_input("Costo ($):", min_value=0.0, step=50.0, key="borr_it_cos")
-        borr_not = b3.text_input("Nota / Stock:", placeholder="Ej. Hay en stock", key="borr_it_not")
-        borr_res = b4.text_input("Responsable:", placeholder="Ej. Compras / Mkt", key="borr_it_res")
-        b5.write("")
-        b5.write("")
-        if b5.button("➕ Agregar", key="btn_add_borr_item", width="stretch"):
-            if borr_nom.strip():
-                st.session_state.borrador_items_evento.append({
-                    "id": uuid.uuid4().hex[:6],
-                    "concepto": borr_nom.strip(),
-                    "costo": borr_cos,
-                    "nota": borr_not.strip(),
-                    "responsable": borr_res.strip() or "Por asignar",
-                    "decision": "⏳ Pendiente",
-                    "aprobado": False,
-                    "pagado": False
-                })
-                st.rerun()
-            else:
-                st.warning("Escribe el nombre del concepto antes de agregarlo.")
+            if st.session_state.borrador_items_evento:
+                with st.container(border=True):
+                    suma_borr = 0.0
+                    for idx_b, it_b in enumerate(st.session_state.borrador_items_evento):
+                        suma_borr += float(it_b["costo"])
+                        col_bi1, col_bi2 = st.columns([5, 1])
+                        nota_b = f" *({it_b['nota']})*" if it_b["nota"] else ""
+                        col_bi1.write(f"**{idx_b + 1}. {it_b['concepto']}** — Costo: **${it_b['costo']:,.2f}**{nota_b} | Resp: {it_b['responsable']}")
+                        if col_bi2.button("🗑️", key=f"del_borr_it_{it_b['id']}"):
+                            st.session_state.borrador_items_evento.pop(idx_b)
+                            st.rerun()
+                    st.markdown(f"**Presupuesto Total Cotizado en Borrador: `${suma_borr:,.2f}`**")
 
-        if st.session_state.borrador_items_evento:
-            with st.container(border=True):
-                suma_borr = 0.0
-                for idx_b, it_b in enumerate(st.session_state.borrador_items_evento):
-                    suma_borr += float(it_b["costo"])
-                    col_bi1, col_bi2 = st.columns([5, 1])
-                    nota_b = f" *({it_b['nota']})*" if it_b["nota"] else ""
-                    col_bi1.write(f"**{idx_b + 1}. {it_b['concepto']}** — Costo: **${it_b['costo']:,.2f}**{nota_b} | Resp: {it_b['responsable']}")
-                    if col_bi2.button("🗑️", key=f"del_borr_it_{it_b['id']}"):
-                        st.session_state.borrador_items_evento.pop(idx_b)
-                        st.rerun()
-                st.markdown(f"**Presupuesto Total Cotizado en Borrador: `${suma_borr:,.2f}`**")
-
-        st.markdown("---")
-        if st.button("💾 Guardar Borrador de Requerimiento", type="primary"):
-            if not nombre_ev.strip():
-                st.warning("Escribe el nombre del evento.")
-            elif not marcas_ev:
-                st.warning("Asocia al menos una marca al evento.")
-            elif fecha_fin < fecha_ini:
-                st.warning("La fecha de término no puede ser anterior a la fecha de inicio.")
-            else:
-                nuevo_evento = {
-                    "id": uuid.uuid4().hex[:8],
-                    "nombre": nombre_ev.strip(),
-                    "marcas": marcas_ev,
-                    "solicitante": solicitante_ev.strip() or "No especificado",
-                    "responsable_mkt": resp_mkt_ev.strip() or "Marketing",
-                    "etapa": etapa_inicial,
-                    "fecha_inicio": fecha_ini.strftime("%Y-%m-%d"),
-                    "fecha_fin": fecha_fin.strftime("%Y-%m-%d"),
-                    "horario": horario_ev.strip() or "Por definir",
-                    "ventas_proyectadas": int(ventas_proy_ev),
-                    "objetivo": obj_ev.strip(),
-                    "descripcion": desc_ev.strip(),
-                    "incluir_logistica": incluir_log_new,
-                    "dinamicas_internas": din_internas_new.strip() if incluir_log_new else "",
-                    "horarios_comida": hor_comida_new.strip() if incluir_log_new else "",
-                    "elementos_externos": elem_externos_new.strip() if incluir_log_new else "",
-                    "checklist": list(st.session_state.borrador_items_evento)
-                }
-                db["eventos"].append(nuevo_evento)
-                guardar_datos(db)
-                st.session_state.borrador_items_evento = []
-                st.success(f"Requerimiento '{nombre_ev}' guardado correctamente.")
-                st.rerun()
+            st.markdown("---")
+            if st.button("💾 Guardar Borrador de Requerimiento", type="primary", use_container_width=True):
+                if not nombre_ev.strip():
+                    st.warning("Escribe el nombre del evento.")
+                elif not marcas_ev:
+                    st.warning("Asocia al menos una marca al evento.")
+                elif fecha_fin < fecha_ini:
+                    st.warning("La fecha de término no puede ser anterior a la fecha de inicio.")
+                else:
+                    nuevo_evento = {
+                        "id": uuid.uuid4().hex[:8],
+                        "nombre": nombre_ev.strip(),
+                        "marcas": marcas_ev,
+                        "solicitante": solicitante_ev.strip() or "No especificado",
+                        "responsable_mkt": resp_mkt_ev.strip() or "Marketing",
+                        "etapa": etapa_inicial,
+                        "fecha_inicio": fecha_ini.strftime("%Y-%m-%d"),
+                        "fecha_fin": fecha_fin.strftime("%Y-%m-%d"),
+                        "horario": horario_ev.strip() or "Por definir",
+                        "ventas_proyectadas": int(ventas_proy_ev),
+                        "objetivo": obj_ev.strip(),
+                        "descripcion": desc_ev.strip(),
+                        "incluir_logistica": incluir_log_new,
+                        "dinamicas_internas": din_internas_new.strip() if incluir_log_new else "",
+                        "horarios_comida": hor_comida_new.strip() if incluir_log_new else "",
+                        "elementos_externos": elem_externos_new.strip() if incluir_log_new else "",
+                        "checklist": list(st.session_state.borrador_items_evento),
+                    }
+                    db["eventos"].append(nuevo_evento)
+                    _persistir_todo(db)
+                    st.session_state.borrador_items_evento = []
+                    st.session_state.m4_mostrar_nuevo_ev = False
+                    st.success(f"Requerimiento '{nombre_ev}' guardado correctamente.")
+                    st.rerun()
 
     # =========================================================================
     # SECCIÓN 2: SEGUIMIENTO, EDICIÓN Y PRESUPUESTO DESGLOSADO ABAJO
     # =========================================================================
     if not eventos_marca:
-        st.info(f"No hay eventos guardados aún para **{marca_activa}**. Sube una plantilla Excel o llena los datos arriba.")
+        st.info(f"No hay eventos guardados aún para **{marca_activa}**. Usa **➕ Nuevo evento** o sube una plantilla Excel arriba.")
         return
 
     st.markdown("### 📌 Seguimiento y Actualización de Eventos")
@@ -1267,7 +1365,7 @@ def render():
     nueva_etapa = act1.selectbox("Etapa actual del evento:", ETAPAS_EVENTO, index=idx_etapa, key=f"etapa_{id_ev_activo}")
     if nueva_etapa != ev_actual.get("etapa"):
         ev_actual["etapa"] = nueva_etapa
-        guardar_datos(db)
+        _persistir_todo(db)
         st.rerun()
 
     html_brief = _generar_html_brief(ev_actual)
@@ -1276,18 +1374,17 @@ def render():
         data=html_brief.encode("utf-8"),
         file_name=f"Requerimiento_{ev_actual['nombre'].replace(' ', '_')}.html",
         mime="text/html",
-        width="stretch",
-        help="Descarga el documento ejecutivo actualizado. Puedes abrirlo e imprimirlo como PDF."
+        use_container_width=True,
+        help="Descarga el documento ejecutivo actualizado. Puedes abrirlo e imprimirlo como PDF.",
     )
 
-    if act3.button("🗑️ Eliminar Evento", key=f"del_ev_{id_ev_activo}", width="stretch"):
+    if act3.button("🗑️ Eliminar Evento", key=f"del_ev_{id_ev_activo}", use_container_width=True):
         db["eventos"] = [e for e in db["eventos"] if e["id"] != id_ev_activo]
-        guardar_datos(db)
+        _persistir_todo(db)
         st.rerun()
 
     st.progress(min(avance_pct / 100.0, 1.0), text=f"Progreso general del evento: {avance_pct:.0f}% • Meta de ventas: {ventas_unidades} unidades")
 
-    # Edición de datos generales + logística condicional
     with st.expander("✏️ Editar Datos Generales / Alcance y Logística del Evento", expanded=False):
         ed1, ed2 = st.columns(2)
         ev_actual["nombre"] = ed1.text_input("Nombre del evento:", value=ev_actual["nombre"], key=f"ed_nom_{id_ev_activo}")
@@ -1314,7 +1411,7 @@ def render():
         inc_log_edit = st.checkbox(
             "📋 Incluir detalles de logística interna y dinámicas en Alcance",
             value=bool(ev_actual.get("incluir_logistica", False)),
-            key=f"ed_inc_log_{id_ev_activo}"
+            key=f"ed_inc_log_{id_ev_activo}",
         )
         ev_actual["incluir_logistica"] = inc_log_edit
 
@@ -1323,24 +1420,24 @@ def render():
                 "Dinámicas internas del evento:",
                 value=ev_actual.get("dinamicas_internas", ""),
                 height=65,
-                key=f"ed_din_int_{id_ev_activo}"
+                key=f"ed_din_int_{id_ev_activo}",
             )
             el1, el2 = st.columns(2)
             ev_actual["horarios_comida"] = el1.text_area(
                 "Horarios de comida y descanso:",
                 value=ev_actual.get("horarios_comida", ""),
                 height=65,
-                key=f"ed_hor_com_{id_ev_activo}"
+                key=f"ed_hor_com_{id_ev_activo}",
             )
             ev_actual["elementos_externos"] = el2.text_area(
                 "Elementos externos / Edecanes / Dinámica externa:",
                 value=ev_actual.get("elementos_externos", ""),
                 height=65,
-                key=f"ed_elem_ext_{id_ev_activo}"
+                key=f"ed_elem_ext_{id_ev_activo}",
             )
 
         if st.button("💾 Guardar Cambios Generales", key=f"save_ed_{id_ev_activo}"):
-            guardar_datos(db)
+            _persistir_todo(db)
             st.success("Datos generales actualizados.")
             st.rerun()
 

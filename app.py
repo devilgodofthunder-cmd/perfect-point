@@ -3,6 +3,7 @@ import json
 import os
 import urllib.parse
 from datetime import datetime
+from pathlib import Path
 import streamlit as st
 
 from admin_cuentas import render_seccion_admin_cuentas
@@ -27,6 +28,7 @@ st.set_page_config(
 
 REGISTRO_COMPRADORES_FILE = "cuentas_clientes_pp.json"
 DATOS_MARKETING_FILE = "datos_marketing.json"
+BACKUP_DIR = Path.home() / ".perfect_point_data"
 MAX_USUARIOS_PLAN_BASICO = 3
 
 SOPORTE_WHATSAPP_NUMERO = "525667462837"
@@ -35,6 +37,13 @@ SOPORTE_WHATSAPP_MENSAJE = "hola necesito soporte para perfet point"
 SUPER_ADMIN_USUARIO = "Luis Gonzalez"
 SUPER_ADMIN_CORREO = "contacto@pointgridmx.com"
 SUPER_ADMIN_PASS = "perfectpoint8290"
+
+ENLACES_TOKENS_IA = [
+    ("Gemini", "https://aistudio.google.com/apikey"),
+    ("ChatGPT", "https://platform.openai.com/api-keys"),
+    ("Grok", "https://console.x.ai/"),
+    ("DeepSeek", "https://platform.deepseek.com/api_keys"),
+]
 
 ICONOS_MARKETING = {
     "Megáfono / Campañas": "fa-bullhorn",
@@ -134,19 +143,39 @@ def archivo_subido_a_base64(uploaded_file):
         return None
 
 
+def _ruta_respaldo(ruta):
+    nombre = os.path.basename(str(ruta))
+    return BACKUP_DIR / nombre
+
+
 def cargar_json(ruta, default):
-    if os.path.exists(ruta):
-        try:
-            with open(ruta, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            return default
+    rutas_candidatas = [Path(ruta), _ruta_respaldo(ruta)]
+    for candidato in rutas_candidatas:
+        if candidato.exists():
+            try:
+                with open(candidato, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if data is not None:
+                    return data
+            except Exception:
+                continue
     return default
 
 
 def guardar_json(ruta, data):
-    with open(ruta, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
+    serializado = json.dumps(data, ensure_ascii=False, indent=2)
+    try:
+        with open(ruta, "w", encoding="utf-8") as f:
+            f.write(serializado)
+    except Exception:
+        pass
+
+    try:
+        BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+        with open(_ruta_respaldo(ruta), "w", encoding="utf-8") as f:
+            f.write(serializado)
+    except Exception:
+        pass
 
 
 def url_soporte_whatsapp():
@@ -168,8 +197,21 @@ def asegurar_db_en_session():
 
     if "db" not in st.session_state or not isinstance(st.session_state.db, dict):
         st.session_state.db = _DBStore(datos_guardados)
-    elif not isinstance(st.session_state.db, _DBStore):
-        st.session_state.db = _DBStore(st.session_state.db)
+    else:
+        db_actual = st.session_state.db
+        if datos_guardados.get("marcas"):
+            if not db_actual.get("marcas"):
+                db_actual["marcas"] = datos_guardados["marcas"]
+            else:
+                for m_nombre, m_data in datos_guardados["marcas"].items():
+                    if m_nombre not in db_actual["marcas"]:
+                        db_actual["marcas"][m_nombre] = m_data
+                    elif isinstance(m_data, dict) and isinstance(db_actual["marcas"][m_nombre], dict):
+                        if not db_actual["marcas"][m_nombre].get("logo_b64") and m_data.get("logo_b64"):
+                            db_actual["marcas"][m_nombre]["logo_b64"] = m_data["logo_b64"]
+        if not db_actual.get("gemini_api_key") and datos_guardados.get("gemini_api_key"):
+            db_actual["gemini_api_key"] = datos_guardados["gemini_api_key"]
+        st.session_state.db = _DBStore(db_actual)
 
     db = st.session_state.db
 
@@ -190,8 +232,12 @@ def asegurar_db_en_session():
                         data_m[k] = []
 
     marcas_lista = list(db["marcas"].keys())
+    marca_guardada = datos_guardados.get("marca_activa")
     if "marca_activa" not in db or db["marca_activa"] not in db["marcas"]:
-        db["marca_activa"] = marcas_lista[0]
+        if marca_guardada in db["marcas"]:
+            db["marca_activa"] = marca_guardada
+        else:
+            db["marca_activa"] = marcas_lista[0]
 
     marca_sel = db["marca_activa"]
     st.session_state.marca_activa = marca_sel
@@ -200,7 +246,7 @@ def asegurar_db_en_session():
         db[k] = db["marcas"][marca_sel][k]
 
     if "gemini_api_key" not in db:
-        db["gemini_api_key"] = ""
+        db["gemini_api_key"] = datos_guardados.get("gemini_api_key", "")
 
     guardar_json(DATOS_MARKETING_FILE, dict(db))
 
@@ -586,6 +632,12 @@ iframe[height="0"] {{
     color: {texto_suave};
     margin-left: 21px;
 }}
+.pp-token-legend {{
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: {texto_suave};
+    margin: 6px 0 6px 0;
+}}
 {anim_css}
 </style>
 <div id="pp-fondo-dinamico"></div>"""
@@ -757,7 +809,7 @@ def render_portada_acceso_directo():
                             st.session_state.id_cuenta_activa = id_nueva
                             st.session_state.es_super_admin_plataforma = False
                             st.session_state.beneficios_activos = list(BENEFICIOS_DISPONIBLES)
-                            st.session_state.ocultar_info_sensible = False
+                            st.session_state.ocultar_sensible = False
                             st.session_state.animacion_entrada_pendiente = True
                             st.session_state.guia_holo_3d_abierta = True
                             st.session_state.paso_guia_3d = 0
@@ -937,6 +989,19 @@ def render_panel_izquierdo_config_y_marcas():
         db["gemini_api_key"] = api_input.strip()
         guardar_json(DATOS_MARKETING_FILE, dict(db))
         st.rerun()
+
+    st.markdown('<div class="pp-token-legend">Consigue tu API Key aquí:</div>', unsafe_allow_html=True)
+    ia_f1_c1, ia_f1_c2 = st.columns(2, gap="small")
+    with ia_f1_c1:
+        st.link_button("Gemini", ENLACES_TOKENS_IA[0][1], use_container_width=True)
+    with ia_f1_c2:
+        st.link_button("ChatGPT", ENLACES_TOKENS_IA[1][1], use_container_width=True)
+
+    ia_f2_c1, ia_f2_c2 = st.columns(2, gap="small")
+    with ia_f2_c1:
+        st.link_button("Grok", ENLACES_TOKENS_IA[2][1], use_container_width=True)
+    with ia_f2_c2:
+        st.link_button("DeepSeek", ENLACES_TOKENS_IA[3][1], use_container_width=True)
 
     if db.get("gemini_api_key"):
         st.success("IA conectada globalmente")
