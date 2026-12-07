@@ -393,7 +393,7 @@ def _render_caja_resolucion_o_postergacion(alerta, idx_sufijo):
 
 
 def render_aviso_flotante_luminoso():
-    """Letrero luminoso flotante en pantalla para avisos/recordatorios y videollamadas."""
+    """Letrero luminoso flotante en esquina inferior derecha con acciones de Resolver y Postergar o Unirse."""
     aviso = st.session_state.get("aviso_lateral_activo")
     if not aviso:
         return
@@ -427,11 +427,11 @@ def render_aviso_flotante_luminoso():
         }}
         .pp-letrero-flotante {{
             position: fixed;
-            top: 76px;
-            right: 22px;
-            width: 360px;
+            bottom: 20px;
+            right: 20px;
+            width: 365px;
             max-width: calc(100vw - 32px);
-            background: rgba(8, 13, 15, 0.96);
+            background: rgba(8, 13, 15, 0.97);
             border: 2px solid {hex_c};
             border-left: 8px solid {hex_c};
             border-radius: 16px;
@@ -502,6 +502,28 @@ def render_aviso_flotante_luminoso():
             with fc2:
                 if st.button("Cancelar", key=f"flot_canc_{aid}", use_container_width=True):
                     st.session_state.alerta_resolviendo_id = None
+                    st.rerun()
+
+        if st.session_state.get("alerta_postergando_id") == aid:
+            st.markdown(
+                """<div class="pp-monito-dialog">
+<div class="pp-monito-avatar">🤖</div>
+<div class="pp-monito-bubble">Ya no postergues¡¡ Debes avanzar</div>
+</div>""",
+                unsafe_allow_html=True,
+            )
+            fp1, fp2, fp3 = st.columns(3, gap="small")
+            with fp1:
+                if st.button("+30 min", key=f"flot_pos30_{aid}", use_container_width=True):
+                    _postergar_alerta_por_id(aid, minutos=30)
+                    st.rerun()
+            with fp2:
+                if st.button("+1 hora", key=f"flot_pos60_{aid}", use_container_width=True):
+                    _postergar_alerta_por_id(aid, minutos=60)
+                    st.rerun()
+            with fp3:
+                if st.button("Cancelar", key=f"flot_canc_pos_{aid}", use_container_width=True):
+                    st.session_state.alerta_postergando_id = None
                     st.rerun()
 
 
