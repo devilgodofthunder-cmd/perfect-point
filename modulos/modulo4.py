@@ -1,9 +1,12 @@
 import io
+import re
 import json
 import uuid
 import calendar
 from pathlib import Path
 from datetime import datetime, date, timedelta
+from urllib.parse import urlparse, parse_qs, unquote, quote_plus
+import requests
 import pandas as pd
 import streamlit as st
 from openpyxl import Workbook
@@ -17,6 +20,11 @@ ETAPAS_EVENTO = [
     "🏆 Completado / Realizado",
     "❌ Cancelado",
 ]
+
+ETAPAS_APROBADAS_TALENTO = {
+    "✅ Aprobado en Ejecución",
+    "🏆 Completado / Realizado",
+}
 
 OPCIONES_DECISION = [
     "⏳ Pendiente",
@@ -47,6 +55,106 @@ def _persistir_todo(db):
             f.write(serializado)
     except Exception:
         pass
+
+
+def _extraer_info_google_maps(entrada: str, google_api_key: str = "") -> dict:
+    """
+    A partir de una URL de Google Maps (larga o corta) o búsqueda de lugar,
+    resuelve redirecciones y obtiene la dirección escrita completa.
+    """
+    texto = (entrada or "").strip()
+    if not texto:
+        return {"url_maps": "", "direccion": ""}
+
+    url_final = texto
+    headers_http = {"User-Agent": "Mozilla/5.0 (PerfectPointApp/1.0)"}
+
+    if re.match(r"^https?://", texto, re.IGNORECASE):
+        try:
+            resp = requests.get(texto, allow_redirects=True, timeout=10, headers=headers_http)
+            if resp.url:
+                url_final = resp.url
+        except Exception:
+            url_final = texto
+
+        m_coords = re.search(r"@(-?\d+\.\d+),(-?\d+\.\d+)", url_final)
+        if not m_coords:
+            m_coords = re.search(r"[?&](?:q|query|ll)=(-?\d+\.\d+),(-?\d+\.\d+)", url_final)
+
+        lugar_url = ""
+        m_place = re.search(r"/place/([^/@?]+)", url_final)
+        if m_place:
+            lugar_url = unquote(m_place.group(1)).replace("+", " ").strip()
+        else:
+            qs = parse_qs(urlparse(url_final).query)
+            if "q" in qs and qs["q"]:
+                lugar_url = qs["q"][0].strip()
+
+        if m_coords:
+            lat, lng = m_coords.group(1), m_coords.group(2)
+            if google_api_key:
+                try:
+                    g_resp = requests.get(
+                        "https://maps.googleapis.com/maps/api/geocode/json",
+                        params={"latlng": f"{lat},{lng}", "key": google_api_key, "language": "es"},
+                        timeout=10,
+                    ).json()
+                    if g_resp.get("results"):
+                        dir_g = g_resp["results"][0].get("formatted_address", "")
+                        if dir_g:
+                            prefix = f"{lugar_url} — " if lugar_url and lugar_url.lower() not in dir_g.lower() else ""
+                            return {"url_maps": texto, "direccion": f"{prefix}{dir_g}"}
+                except Exception:
+                    pass
+
+            try:
+                nom_resp = requests.get(
+                    "https://nominatim.openstreetmap.org/reverse",
+                    params={"lat": lat, "lon": lng, "format": "jsonv2", "accept-language": "es"},
+                    headers=headers_http,
+                    timeout=10,
+                ).json()
+                dir_nom = nom_resp.get("display_name", "")
+                if dir_nom:
+                    prefix = f"{lugar_url} — " if lugar_url and lugar_url.lower() not in dir_nom.lower() else ""
+                    return {"url_maps": texto, "direccion": f"{prefix}{dir_nom}"}
+            except Exception:
+                pass
+
+        if lugar_url:
+            return {"url_maps": texto, "direccion": lugar_url}
+        return {"url_maps": texto, "direccion": ""}
+
+    # Si el usuario escribió texto en lugar de URL
+    url_generada = f"https://www.google.com/maps/search/?api=1&query={quote_plus(texto)}"
+    if google_api_key:
+        try:
+            g_resp = requests.get(
+                "https://maps.googleapis.com/maps/api/geocode/json",
+                params={"address": texto, "key": google_api_key, "language": "es"},
+                timeout=10,
+            ).json()
+            if g_resp.get("results"):
+                dir_g = g_resp["results"][0].get("formatted_address", "")
+                if dir_g:
+                    return {"url_maps": url_generada, "direccion": dir_g}
+        except Exception:
+            pass
+
+    try:
+        nom_s = requests.get(
+            "https://nominatim.openstreetmap.org/search",
+            params={"q": texto, "format": "jsonv2", "limit": 1, "accept-language": "es"},
+            headers=headers_http,
+            timeout=10,
+        ).json()
+        if isinstance(nom_s, list) and nom_s:
+            dir_nom = nom_s[0].get("display_name", texto)
+            return {"url_maps": url_generada, "direccion": dir_nom}
+    except Exception:
+        pass
+
+    return {"url_maps": url_generada, "direccion": texto}
 
 
 def _asegurar_stock_marca(db, marca_activa):
@@ -144,14 +252,14 @@ def _generar_plantilla_excel_bytes(marca_activa, todas_las_marcas):
         bottom=Side(style="thin", color="CBD5E1"),
     )
 
-    ws.merge_cells("A1:D1")
+    ws.merge_cells("A1:F1")
     ws["A1"] = f"PLANTILLA DE REQUERIMIENTO DE EVENTO  |  Marcas disponibles: {', '.join(todas_las_marcas)}"
     ws["A1"].fill = fill_note
     ws["A1"].font = Font(color="1E3A8A", bold=True, size=10)
     ws["A1"].alignment = Alignment(horizontal="left", vertical="center")
     ws.row_dimensions[1].height = 24
 
-    ws.merge_cells("A3:D3")
+    ws.merge_cells("A3:F3")
     ws["A3"] = "1. DATOS GENERALES DEL EVENTO"
     ws["A3"].fill = fill_navy
     ws["A3"].font = font_sec
@@ -166,9 +274,11 @@ def _generar_plantilla_excel_bytes(marca_activa, todas_las_marcas):
         ("Fecha de Inicio (AAAA-MM-DD) *:", fecha_sugerida, "Formato Año-Mes-Día (Ej. 2026-11-28)"),
         ("Fecha de Término (AAAA-MM-DD) *:", fecha_sugerida, "Si es de 1 día, pon la misma fecha de inicio"),
         ("Horario del Evento:", "10:00 AM a 06:00 PM", "Horario operativo del evento"),
+        ("Enlace de Google Maps:", "", "Pega aquí el link de Google Maps de la ubicación"),
+        ("Dirección Completa Escrita:", "", "Si pegas el link arriba, el sistema intentará completarla automáticamente"),
         ("Meta de Ventas Proyectadas (Unidades):", 0, "Número entero de unidades proyectadas"),
         ("Objetivo del Evento:", "", "Ej. Generar 80 cotizaciones en piso y cerrar 15 unidades"),
-        ("Alcance, Ubicación y Detalles Generales:", "", "Ej. Sucursal principal, carpa exterior, exhibición de gama"),
+        ("Alcance y Detalles Generales:", "", "Ej. Carpa exterior, exhibición de gama, registro de prospectos"),
     ]
 
     r_idx = 4
@@ -178,20 +288,23 @@ def _generar_plantilla_excel_bytes(marca_activa, todas_las_marcas):
         c_lbl.font = font_lbl
         c_lbl.border = borde
 
-        ws.merge_cells(start_row=r_idx, start_column=2, end_row=r_idx, end_column=3)
+        ws.merge_cells(start_row=r_idx, start_column=2, end_row=r_idx, end_column=4)
         c_val = ws.cell(row=r_idx, column=2, value=val_def)
         c_val.font = font_val
         c_val.fill = fill_input
         c_val.border = borde
         ws.cell(row=r_idx, column=3).border = borde
+        ws.cell(row=r_idx, column=4).border = borde
 
-        c_hint = ws.cell(row=r_idx, column=4, value=hint)
+        ws.merge_cells(start_row=r_idx, start_column=5, end_row=r_idx, end_column=6)
+        c_hint = ws.cell(row=r_idx, column=5, value=hint)
         c_hint.font = font_hint
         c_hint.border = borde
+        ws.cell(row=r_idx, column=6).border = borde
         r_idx += 1
 
     r_idx += 1
-    ws.merge_cells(start_row=r_idx, start_column=1, end_row=r_idx, end_column=4)
+    ws.merge_cells(start_row=r_idx, start_column=1, end_row=r_idx, end_column=6)
     ws.cell(row=r_idx, column=1, value="2. LOGÍSTICA INTERNA Y DINÁMICAS (Opcional - Llenar solo si incluye logística)").fill = fill_slate
     ws.cell(row=r_idx, column=1).font = font_sec
     ws.row_dimensions[r_idx].height = 24
@@ -210,20 +323,23 @@ def _generar_plantilla_excel_bytes(marca_activa, todas_las_marcas):
         c_lbl.font = font_lbl
         c_lbl.border = borde
 
-        ws.merge_cells(start_row=r_idx, start_column=2, end_row=r_idx, end_column=3)
+        ws.merge_cells(start_row=r_idx, start_column=2, end_row=r_idx, end_column=4)
         c_val = ws.cell(row=r_idx, column=2, value=val_def)
         c_val.font = font_val
         c_val.fill = fill_input
         c_val.border = borde
         ws.cell(row=r_idx, column=3).border = borde
+        ws.cell(row=r_idx, column=4).border = borde
 
-        c_hint = ws.cell(row=r_idx, column=4, value=hint)
+        ws.merge_cells(start_row=r_idx, start_column=5, end_row=r_idx, end_column=6)
+        c_hint = ws.cell(row=r_idx, column=5, value=hint)
         c_hint.font = font_hint
         c_hint.border = borde
+        ws.cell(row=r_idx, column=6).border = borde
         r_idx += 1
 
     r_idx += 1
-    ws.merge_cells(start_row=r_idx, start_column=1, end_row=r_idx, end_column=4)
+    ws.merge_cells(start_row=r_idx, start_column=1, end_row=r_idx, end_column=6)
     ws.cell(row=r_idx, column=1, value="3. CHECKLIST DE REQUERIMIENTOS Y PRESUPUESTO DESGLOSADO").fill = fill_navy
     ws.cell(row=r_idx, column=1).font = font_sec
     ws.row_dimensions[r_idx].height = 24
@@ -234,6 +350,8 @@ def _generar_plantilla_excel_bytes(marca_activa, todas_las_marcas):
         "Costo Estimado ($)",
         "Nota / Estatus de Stock (Ej. Hay en stock)",
         "Responsable",
+        "¿Es Talento? (Sí / No)",
+        "¿Qué necesitamos del Talento? (Solo si es Talento)",
     ]
     ws.row_dimensions[r_idx].height = 22
     for c_i, h_txt in enumerate(headers_chk, 1):
@@ -247,7 +365,7 @@ def _generar_plantilla_excel_bytes(marca_activa, todas_las_marcas):
     fila_inicio_items = r_idx
     for _ in range(20):
         ws.row_dimensions[r_idx].height = 20
-        for c_i in range(1, 5):
+        for c_i in range(1, 7):
             celda = ws.cell(row=r_idx, column=c_i, value="")
             celda.border = borde
             celda.fill = fill_input
@@ -267,10 +385,12 @@ def _generar_plantilla_excel_bytes(marca_activa, todas_las_marcas):
     c_tot_val.fill = fill_note
     c_tot_val.border = borde
 
-    ws.column_dimensions["A"].width = 44
-    ws.column_dimensions["B"].width = 24
-    ws.column_dimensions["C"].width = 34
-    ws.column_dimensions["D"].width = 42
+    ws.column_dimensions["A"].width = 40
+    ws.column_dimensions["B"].width = 20
+    ws.column_dimensions["C"].width = 30
+    ws.column_dimensions["D"].width = 24
+    ws.column_dimensions["E"].width = 20
+    ws.column_dimensions["F"].width = 38
 
     buffer = io.BytesIO()
     wb.save(buffer)
@@ -290,7 +410,7 @@ def _parsear_fecha_excel(val_raw, fallback_date):
         return fallback_date.strftime("%Y-%m-%d")
 
 
-def _importar_evento_desde_excel(archivo_xlsx, todas_las_marcas, marca_activa):
+def _importar_evento_desde_excel(archivo_xlsx, todas_las_marcas, marca_activa, google_api_key=""):
     df = pd.read_excel(archivo_xlsx, header=None).fillna("")
     matriz = df.values.tolist()
 
@@ -339,6 +459,17 @@ def _importar_evento_desde_excel(archivo_xlsx, todas_las_marcas, marca_activa):
 
     horario = _buscar_campo("HORARIO DEL EVENTO", "Por definir") or "Por definir"
 
+    url_maps_xl = _buscar_campo("GOOGLE MAPS", "")
+    dir_escrita_xl = _buscar_campo("DIRECCIÓN COMPLETA", _buscar_campo("DIRECCION COMPLETA", ""))
+
+    if url_maps_xl and not dir_escrita_xl:
+        geo_xl = _extraer_info_google_maps(url_maps_xl, google_api_key)
+        url_maps_xl = geo_xl["url_maps"] or url_maps_xl
+        dir_escrita_xl = geo_xl["direccion"]
+    elif dir_escrita_xl and not url_maps_xl:
+        geo_xl = _extraer_info_google_maps(dir_escrita_xl, google_api_key)
+        url_maps_xl = geo_xl["url_maps"]
+
     vta_raw = _buscar_campo("META DE VENTAS", "0")
     try:
         ventas_u = int(round(float(str(vta_raw).replace(",", "").strip() or 0)))
@@ -374,6 +505,9 @@ def _importar_evento_desde_excel(archivo_xlsx, todas_las_marcas, marca_activa):
 
             nota_val = str(row[2]).strip() if len(row) > 2 else ""
             resp_val = str(row[3]).strip() if len(row) > 3 else ""
+            es_tal_raw = str(row[4]).strip().lower() if len(row) > 4 else ""
+            es_tal_val = es_tal_raw in ("si", "sí", "yes", "true", "1", "x")
+            req_tal_val = str(row[5]).strip() if len(row) > 5 else ""
 
             checklist.append({
                 "id": uuid.uuid4().hex[:6],
@@ -384,6 +518,8 @@ def _importar_evento_desde_excel(archivo_xlsx, todas_las_marcas, marca_activa):
                 "decision": "⏳ Pendiente",
                 "aprobado": False,
                 "pagado": False,
+                "es_talento": es_tal_val,
+                "requerimientos_talento": req_tal_val,
             })
 
     return {
@@ -396,6 +532,8 @@ def _importar_evento_desde_excel(archivo_xlsx, todas_las_marcas, marca_activa):
         "fecha_inicio": fecha_ini_str,
         "fecha_fin": max(fecha_ini_str, fecha_fin_str),
         "horario": horario,
+        "url_maps": url_maps_xl,
+        "direccion_completa": dir_escrita_xl,
         "ventas_proyectadas": ventas_u,
         "objetivo": objetivo,
         "descripcion": alcance,
@@ -489,7 +627,7 @@ def _render_apartado_stock_disponible(db, marca_activa):
 
 
 # =============================================================================
-# GENERADOR DE DOCUMENTO BRIEF EJECUTIVO
+# GENERADOR DE DOCUMENTO BRIEF EJECUTIVO (PRINCIPAL)
 # =============================================================================
 def _generar_html_brief(ev):
     avance = _calcular_avance_evento(ev)
@@ -500,6 +638,27 @@ def _generar_html_brief(ev):
     ventas_unidades = int(round(float(ev.get("ventas_proyectadas", 0))))
 
     total_cotizado, total_autorizado, total_pagado = _calcular_totales_presupuesto(checklist)
+
+    url_maps = str(ev.get("url_maps", "")).strip()
+    direccion_completa = str(ev.get("direccion_completa", "")).strip()
+
+    ubicacion_html = ""
+    if direccion_completa or url_maps:
+        link_tag = (
+            f"<a href='{url_maps}' target='_blank' style='color:#1D4ED8; font-weight:700; text-decoration:underline;'>Abrir en Google Maps ↗</a>"
+            if url_maps else ""
+        )
+        ubicacion_html = f"""
+        <div class="location-banner">
+            <div style="font-size:11px; font-weight:800; color:#1E3A8A; text-transform:uppercase; letter-spacing:0.6px; margin-bottom:4px;">
+                📍 Ubicación del Evento
+            </div>
+            <div style="font-size:14px; font-weight:600; color:#0F172A; margin-bottom:4px;">
+                {direccion_completa or 'Dirección escrita pendiente de capturar'}
+            </div>
+            <div style="font-size:12.5px;">{link_tag}</div>
+        </div>
+        """
 
     alcance_base = ev.get("descripcion", "").strip() or "Sin descripción adicional."
     logistica_html = ""
@@ -532,6 +691,7 @@ def _generar_html_brief(ev):
             dec = _obtener_decision_item(item)
             nota = str(item.get("nota", "")).strip()
             nota_txt = f" <span style='color:#475569; font-style:italic;'>({nota})</span>" if nota else ""
+            talento_badge = " <span class='badge badge-talent'>🎭 Talento</span>" if item.get("es_talento") else ""
             resp = item.get("responsable", "Por asignar") or "Por asignar"
             costo = float(item.get("costo", 0))
 
@@ -554,7 +714,7 @@ def _generar_html_brief(ev):
             <tr style='{tachado}'>
                 <td style='width:38px; font-weight:700; color:#1E293B;'>{idx}. {icono}</td>
                 <td>
-                    <strong style='color:#0F172A;'>{item.get('concepto', '')}</strong>{nota_txt}<br>
+                    <strong style='color:#0F172A;'>{item.get('concepto', '')}</strong>{talento_badge}{nota_txt}<br>
                     <small style='color:#64748B;'>Responsable: {resp}</small>
                 </td>
                 <td style='text-align:center;'>{badge}</td>
@@ -643,7 +803,7 @@ def _generar_html_brief(ev):
             flex-wrap: wrap;
             gap: 10px;
             justify-content: center;
-            margin-bottom: 24px;
+            margin-bottom: 18px;
         }}
         .pill-outline {{
             border: 1.5px solid #334155;
@@ -659,6 +819,13 @@ def _generar_html_brief(ev):
             padding: 7px 16px;
             border-radius: 8px;
             font-size: 13px;
+        }}
+        .location-banner {{
+            background-color: #EFF6FF;
+            border: 1.5px solid #BFDBFE;
+            border-radius: 10px;
+            padding: 12px 18px;
+            margin-bottom: 20px;
         }}
         .kpi-hero-grid {{
             display: grid;
@@ -777,6 +944,7 @@ def _generar_html_brief(ev):
         .badge-app {{ background: #DBEAFE; color: #1E40AF; }}
         .badge-rej {{ background: #FEE2E2; color: #991B1B; }}
         .badge-pend {{ background: #E2E8F0; color: #334155; }}
+        .badge-talent {{ background: #F3E8FF; color: #6B21A8; margin-left: 6px; }}
         @media print {{
             body {{ background: #FFFFFF; padding: 0; }}
             .sheet {{ box-shadow: none; border: 1px solid #CBD5E1; }}
@@ -794,6 +962,8 @@ def _generar_html_brief(ev):
                 <div class="pill-filled"><strong>Responsable Mkt:</strong> {ev.get('responsable_mkt', 'Marketing')}</div>
                 <div class="pill-filled"><strong>Fecha:</strong> {rango_fechas} &bull; {ev.get('horario', '')}</div>
             </div>
+
+            {ubicacion_html}
 
             <div class="kpi-hero-grid">
                 <div class="kpi-box">
@@ -840,22 +1010,220 @@ def _generar_html_brief(ev):
     """
 
 
+# =============================================================================
+# GENERADOR DE DOCUMENTO BRIEF EXCLUSIVO PARA TALENTO (SIN COSTOS NI DATOS INTERNOS)
+# =============================================================================
+def _generar_html_brief_talento(ev, item_talento):
+    rango_fechas = _formatear_rango_fechas(ev.get("fecha_inicio", ""), ev.get("fecha_fin", ""))
+    marcas_lista = ev.get("marcas", [])
+    marcas_txt = "  •  ".join(m.upper() for m in marcas_lista) if marcas_lista else "MARCA"
+
+    url_maps = str(ev.get("url_maps", "")).strip()
+    direccion_completa = str(ev.get("direccion_completa", "")).strip() or "Dirección por confirmar con coordinación"
+
+    boton_maps_html = (
+        f"<a href='{url_maps}' target='_blank' class='maps-btn'>🗺️ Abrir Ubicación en Google Maps ↗</a>"
+        if url_maps else "<span style='color:#64748B; font-size:12.5px;'>Solicitar enlace de ubicación a coordinación</span>"
+    )
+
+    req_talento = str(item_talento.get("requerimientos_talento", "")).strip()
+    if not req_talento:
+        req_talento = "Presentarse puntualmente con excelente imagen y actitud acorde a la marca. Apoyar en recepción, atención al público y presencia de marca durante el horario indicado."
+    req_talento_html = req_talento.replace("\n", "<br>")
+
+    return f"""
+    <!DOCTYPE html>
+    <html lang="es">
+    <head>
+    <meta charset="UTF-8">
+    <title>Brief de Talento - {item_talento.get('concepto', 'Talento')}</title>
+    <style>
+        body {{
+            background-color: #E2E8F0;
+            font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            margin: 0;
+            padding: 28px;
+            color: #1E293B;
+        }}
+        .sheet {{
+            max-width: 780px;
+            margin: 0 auto;
+            background-color: #FFFFFF;
+            border-radius: 16px;
+            padding: 36px 42px;
+            box-shadow: 0 10px 28px rgba(15, 23, 42, 0.12);
+            border-top: 8px solid #0F172A;
+        }}
+        .doc-label {{
+            text-align: center;
+            font-size: 11px;
+            letter-spacing: 2.5px;
+            text-transform: uppercase;
+            color: #64748B;
+            font-weight: 700;
+            margin-bottom: 6px;
+        }}
+        .brands-hero {{
+            text-align: center;
+            font-size: 26px;
+            font-weight: 800;
+            color: #0F172A;
+            letter-spacing: 0.8px;
+            margin: 0 0 8px 0;
+            padding: 12px 16px;
+            background-color: #F1F5F9;
+            border-radius: 10px;
+            border: 1px solid #CBD5E1;
+        }}
+        .role-pill {{
+            text-align: center;
+            margin: 10px 0 22px 0;
+        }}
+        .role-pill span {{
+            background-color: #0F172A;
+            color: #38BDF8;
+            font-weight: 800;
+            font-size: 15px;
+            padding: 8px 20px;
+            border-radius: 999px;
+            display: inline-block;
+            letter-spacing: 0.4px;
+        }}
+        .info-grid {{
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 14px;
+            margin-bottom: 18px;
+        }}
+        .info-card {{
+            background-color: #F8FAFC;
+            border: 1px solid #CBD5E1;
+            border-radius: 12px;
+            padding: 14px 18px;
+        }}
+        .info-title {{
+            font-size: 11px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            font-weight: 800;
+            color: #64748B;
+            margin-bottom: 6px;
+        }}
+        .info-val {{
+            font-size: 15px;
+            font-weight: 700;
+            color: #0F172A;
+        }}
+        .loc-box {{
+            background-color: #EFF6FF;
+            border: 1.5px solid #BFDBFE;
+            border-radius: 12px;
+            padding: 18px 20px;
+            margin-bottom: 18px;
+        }}
+        .maps-btn {{
+            display: inline-block;
+            margin-top: 10px;
+            background-color: #1E3A8A;
+            color: #FFFFFF;
+            text-decoration: none;
+            font-weight: 700;
+            font-size: 13px;
+            padding: 8px 16px;
+            border-radius: 8px;
+        }}
+        .req-box {{
+            background-color: #F8FAFC;
+            border: 1.5px solid #0F172A;
+            border-radius: 12px;
+            padding: 20px 22px;
+        }}
+        .req-box h3 {{
+            margin: 0 0 10px 0;
+            font-size: 15px;
+            text-transform: uppercase;
+            letter-spacing: 0.6px;
+            color: #0F172A;
+            border-bottom: 1px solid #CBD5E1;
+            padding-bottom: 6px;
+        }}
+        .req-box p {{
+            margin: 0;
+            font-size: 14.5px;
+            line-height: 1.6;
+            color: #1E293B;
+        }}
+        @media print {{
+            body {{ background: #FFFFFF; padding: 0; }}
+            .sheet {{ box-shadow: none; border: 1px solid #CBD5E1; }}
+        }}
+    </style>
+    </head>
+    <body>
+        <div class="sheet">
+            <div class="doc-label">Brief Operativo para Talento</div>
+            <div class="brands-hero">{marcas_txt}</div>
+
+            <div class="role-pill">
+                <span>🎭 {item_talento.get('concepto', 'Talento')} • {ev.get('nombre', 'Evento')}</span>
+            </div>
+
+            <div class="info-grid">
+                <div class="info-card">
+                    <div class="info-title">📅 Día / Fechas</div>
+                    <div class="info-val">{rango_fechas}</div>
+                </div>
+                <div class="info-card">
+                    <div class="info-title">⏰ Horarios</div>
+                    <div class="info-val">{ev.get('horario', 'Por confirmar')}</div>
+                </div>
+            </div>
+
+            <div class="loc-box">
+                <div class="info-title" style="color:#1E3A8A;">📍 Ubicación del Evento</div>
+                <div class="info-val" style="font-size:15px; line-height:1.45;">{direccion_completa}</div>
+                {boton_maps_html}
+            </div>
+
+            <div class="req-box">
+                <h3>Lo que necesitamos de ti (Actividades e Indicaciones)</h3>
+                <p>{req_talento_html}</p>
+            </div>
+        </div>
+    </body>
+    </html>
+    """
+
+
+# =============================================================================
+# EDITOR DE CHECKLIST, PRESUPUESTO Y BRIEF DE TALENTO
+# =============================================================================
 def _render_editor_checklist_y_presupuesto(db, ev_actual, prefijo_key="int"):
     id_ev = ev_actual["id"]
     checklist = ev_actual.setdefault("checklist", [])
 
     st.markdown("#### 💰 Checklist y Presupuesto")
-    st.caption("Agrega conceptos con su costo y nota (ej. *Hay en stock*). Edita precios, responsables o estatus y el presupuesto total se suma automáticamente abajo.")
+    st.caption(
+        "Agrega conceptos con su costo y nota (ej. *Hay en stock*). Marca la casilla **🎭 Talento** cuando el concepto "
+        "corresponda a personal/talento para generar su brief operativo."
+    )
 
     with st.container(border=True):
-        add1, add2, add3, add4, add5 = st.columns([2.5, 1.3, 2, 1.8, 1.1])
+        add1, add2, add3, add4, add5, add6 = st.columns([2.3, 1.2, 1.8, 1.5, 0.95, 1.0])
         nuevo_item_nom = add1.text_input("Concepto:", placeholder="Ej. Tazas / Portagafetes / Edecán", key=f"{prefijo_key}_new_nom_{id_ev}")
         nuevo_item_costo = add2.number_input("Costo ($):", min_value=0.0, step=50.0, key=f"{prefijo_key}_new_cos_{id_ev}")
         nuevo_item_nota = add3.text_input("Nota / Stock (opcional):", placeholder="Ej. Hay en stock", key=f"{prefijo_key}_new_not_{id_ev}")
         nuevo_item_resp = add4.text_input("Responsable:", placeholder="Ej. Compras / Mkt", key=f"{prefijo_key}_new_res_{id_ev}")
         add5.write("")
         add5.write("")
-        if add5.button("➕ Añadir", type="primary", key=f"{prefijo_key}_btn_add_{id_ev}", use_container_width=True):
+        nuevo_item_tal = add5.checkbox(
+            "🎭 Talento",
+            key=f"{prefijo_key}_new_tal_{id_ev}",
+            help="Si marcas esta casilla, se habilitará un Brief exclusivo para este talento.",
+        )
+        add6.write("")
+        add6.write("")
+        if add6.button("➕ Añadir", type="primary", key=f"{prefijo_key}_btn_add_{id_ev}", use_container_width=True):
             if nuevo_item_nom.strip():
                 checklist.append({
                     "id": uuid.uuid4().hex[:6],
@@ -866,24 +1234,27 @@ def _render_editor_checklist_y_presupuesto(db, ev_actual, prefijo_key="int"):
                     "decision": "⏳ Pendiente",
                     "aprobado": False,
                     "pagado": False,
+                    "es_talento": nuevo_item_tal,
+                    "requerimientos_talento": "",
                 })
                 _persistir_todo(db)
                 st.rerun()
 
     if checklist:
-        h1, h2, h3, h4, h5, h6, h7 = st.columns([2.3, 1.2, 1.8, 1.5, 1.6, 0.8, 0.6])
+        h1, h2, h3, h4, h5, h6, h7, h8 = st.columns([2.1, 1.1, 1.6, 1.4, 1.5, 0.7, 0.8, 0.55])
         h1.caption("**Concepto**")
         h2.caption("**Costo ($)**")
         h3.caption("**Nota / Stock**")
         h4.caption("**Responsable**")
         h5.caption("**Estatus Junta**")
         h6.caption("**Pagado**")
-        h7.caption("**Quitar**")
+        h7.caption("**Talento**")
+        h8.caption("**Quitar**")
 
         hubo_cambio_check = False
         for idx, item in enumerate(checklist):
             it_id = item["id"]
-            c_con, c_cos, c_not, c_res, c_dec, c_pag, c_del = st.columns([2.3, 1.2, 1.8, 1.5, 1.6, 0.8, 0.6])
+            c_con, c_cos, c_not, c_res, c_dec, c_pag, c_tal, c_del = st.columns([2.1, 1.1, 1.6, 1.4, 1.5, 0.7, 0.8, 0.55])
 
             con_edit = c_con.text_input("Concepto", value=item.get("concepto", ""), label_visibility="collapsed", key=f"{prefijo_key}_con_{id_ev}_{it_id}")
             if con_edit != item.get("concepto", ""):
@@ -928,6 +1299,11 @@ def _render_editor_checklist_y_presupuesto(db, ev_actual, prefijo_key="int"):
                     item["aprobado"] = True
                 hubo_cambio_check = True
 
+            tal_val = c_tal.checkbox("🎭", value=bool(item.get("es_talento", False)), label_visibility="collapsed", key=f"{prefijo_key}_tal_{id_ev}_{it_id}", help="Marcar como Talento")
+            if tal_val != bool(item.get("es_talento", False)):
+                item["es_talento"] = tal_val
+                hubo_cambio_check = True
+
             if c_del.button("🗑️", key=f"{prefijo_key}_del_{id_ev}_{it_id}"):
                 checklist.pop(idx)
                 _persistir_todo(db)
@@ -936,6 +1312,68 @@ def _render_editor_checklist_y_presupuesto(db, ev_actual, prefijo_key="int"):
         if hubo_cambio_check:
             _persistir_todo(db)
             st.rerun()
+
+        # =====================================================================
+        # APARTADO: BRIEF PARA TALENTO (SI HAY CONCEPTOS MARCADOS COMO TALENTO)
+        # =====================================================================
+        talentos_evento = [i for i in checklist if i.get("es_talento")]
+        if talentos_evento:
+            st.markdown("---")
+            st.markdown("#### 🎭 Brief para Talento")
+            st.caption(
+                "Arrastra automáticamente la **marca, día, horarios, dirección completa y enlace de Google Maps** del brief principal. "
+                "Oculta presupuestos, costos, dinámicas internas y responsables."
+            )
+
+            brief_aprobado = ev_actual.get("etapa") in ETAPAS_APROBADAS_TALENTO
+            if not brief_aprobado:
+                st.warning(
+                    f"🔒 **Descarga bloqueada:** El brief general está en etapa **{ev_actual.get('etapa')}**. "
+                    "Cambia la etapa del evento a **✅ Aprobado en Ejecución** para habilitar la descarga del Brief de Talento."
+                )
+            else:
+                st.success("✅ **Brief General Aprobado:** Ya puedes descargar los briefs operativos para enviar al talento.")
+
+            rango_tal = _formatear_rango_fechas(ev_actual.get("fecha_inicio", ""), ev_actual.get("fecha_fin", ""))
+            marcas_tal_str = ", ".join(ev_actual.get("marcas", []))
+
+            for tal in talentos_evento:
+                t_id = tal["id"]
+                with st.container(border=True):
+                    tc1, tc2 = st.columns([2.3, 1.3], gap="medium")
+                    with tc1:
+                        st.markdown(f"**🎭 {tal.get('concepto', 'Talento')}** — Marca: **{marcas_tal_str}**")
+                        st.caption(
+                            f"📅 **Día:** {rango_tal}  |  ⏰ **Horarios:** {ev_actual.get('horario', 'Por confirmar')}\n\n"
+                            f"📍 **Dirección:** {ev_actual.get('direccion_completa') or '⚠️ Sin dirección escrita (agrégala en Editar Datos Generales)'}\n\n"
+                            f"🗺️ **Maps:** {ev_actual.get('url_maps') or '⚠️ Sin enlace de Google Maps'}"
+                        )
+
+                        req_edit = st.text_area(
+                            f"¿Qué necesitamos de {tal.get('concepto', 'este talento')}? (Actividades, vestimenta, puntualidad, indicaciones):",
+                            value=tal.get("requerimientos_talento", ""),
+                            height=85,
+                            placeholder="Ej. Presentarse 15 min antes con vestimenta formal negra. Recepción de clientes, toma de datos y apoyo en fotografías.",
+                            key=f"{prefijo_key}_req_tal_{id_ev}_{t_id}",
+                        )
+                        if req_edit != tal.get("requerimientos_talento", ""):
+                            tal["requerimientos_talento"] = req_edit
+                            _persistir_todo(db)
+
+                    with tc2:
+                        st.markdown("**Información incluida:**")
+                        st.caption("✔️ Marca, día y horarios\n✔️ Dirección escrita y enlace Maps\n✔️ Qué se necesita del talento\n🚫 Sin costos ni presupuestos\n🚫 Sin dinámicas ni responsables")
+
+                        html_tal = _generar_html_brief_talento(ev_actual, tal)
+                        st.download_button(
+                            label=f"📥 Descargar Brief ({tal.get('concepto', 'Talento')[:16]})",
+                            data=html_tal.encode("utf-8"),
+                            file_name=f"Brief_Talento_{tal.get('concepto', 'Talento').replace(' ', '_')}_{ev_actual['nombre'].replace(' ', '_')}.html",
+                            mime="text/html",
+                            disabled=not brief_aprobado,
+                            use_container_width=True,
+                            key=f"{prefijo_key}_dl_tal_{id_ev}_{t_id}",
+                        )
 
         total_cotizado, total_autorizado, total_pagado = _calcular_totales_presupuesto(checklist)
         avance_pct = _calcular_avance_evento(ev_actual)
@@ -946,7 +1384,8 @@ def _render_editor_checklist_y_presupuesto(db, ev_actual, prefijo_key="int"):
                 dec = _obtener_decision_item(item)
                 nota_str = f" *({item['nota']})*" if item.get("nota") else ""
                 pago_str = " • 💳 Pagado" if item.get("pagado") else ""
-                st.markdown(f"- **{item['concepto']}** — Costo: **${float(item.get('costo', 0)):,.2f}**{nota_str} &nbsp;|&nbsp; {dec}{pago_str}")
+                tal_str = " • 🎭 Talento" if item.get("es_talento") else ""
+                st.markdown(f"- **{item['concepto']}** — Costo: **${float(item.get('costo', 0)):,.2f}**{nota_str} &nbsp;|&nbsp; {dec}{pago_str}{tal_str}")
 
             st.markdown("---")
             m1, m2, m3, m4 = st.columns(4)
@@ -1083,6 +1522,7 @@ def render():
     db = st.session_state.db
     marca_activa = db["marca_activa"]
     todas_las_marcas = list(db["marcas"].keys())
+    google_api_key = db.get("google_maps_api_key", "")
 
     st.subheader(f"🎪 Requerimientos — {marca_activa}")
 
@@ -1135,6 +1575,7 @@ def render():
                                 archivo_excel_subido,
                                 todas_las_marcas,
                                 marca_activa,
+                                google_api_key=google_api_key,
                             )
                             db["eventos"].append(evento_importado)
                             _persistir_todo(db)
@@ -1229,8 +1670,34 @@ def render():
             horario_ev = f3.text_input("Horario del evento:", placeholder="Ej. 10:00 AM a 06:00 PM", key="new_ev_hor")
             ventas_proy_ev = f4.number_input("Ventas proyectadas (unidades):", min_value=0, step=1, key="new_ev_vta")
 
+            # Ubicación con Google Maps y extracción automática de dirección escrita
+            st.markdown("**📍 Ubicación del Evento (Google Maps)**")
+            gm_c1, gm_c2 = st.columns([3.2, 1.2])
+            busqueda_maps_new = gm_c1.text_input(
+                "Enlace de Google Maps o búsqueda de lugar:",
+                placeholder="Ej. https://maps.app.goo.gl/... o 'Plaza Cosmopol Coacalco'",
+                key="new_ev_maps_query",
+            )
+            gm_c2.write("")
+            gm_c2.write("")
+            if gm_c2.button("📍 Jalar Dirección", key="btn_new_ev_maps", use_container_width=True):
+                if busqueda_maps_new.strip():
+                    with st.spinner("Consultando Google Maps y extrayendo dirección..."):
+                        res_geo_new = _extraer_info_google_maps(busqueda_maps_new, google_api_key)
+                        st.session_state["new_ev_url_maps"] = res_geo_new["url_maps"]
+                        if res_geo_new["direccion"]:
+                            st.session_state["new_ev_dir_completa"] = res_geo_new["direccion"]
+
+            u_c1, u_c2 = st.columns([1.4, 2.6])
+            url_maps_new = u_c1.text_input("Enlace Google Maps:", key="new_ev_url_maps")
+            dir_completa_new = u_c2.text_input(
+                "Dirección completa escrita:",
+                placeholder="Calle, número, colonia, municipio/alcaldía, estado, C.P.",
+                key="new_ev_dir_completa",
+            )
+
             obj_ev = st.text_area("Objetivo del evento:", height=75, placeholder="Ej. Generar 80 cotizaciones en piso y cerrar 15 unidades durante el fin de semana...", key="new_ev_obj")
-            desc_ev = st.text_area("Alcance, ubicación y detalles generales:", height=75, placeholder="Ej. Sucursal principal, carpa exterior, exhibición de modelos nuevos...", key="new_ev_desc")
+            desc_ev = st.text_area("Alcance y detalles generales:", height=75, placeholder="Ej. Carpa exterior, exhibición de modelos nuevos...", key="new_ev_desc")
 
             incluir_log_new = st.checkbox(
                 "📋 Incluir detalles de logística interna y dinámicas del evento (comidas, descansos, edecanes, dinámica externa)",
@@ -1267,16 +1734,19 @@ def render():
 
             st.markdown("---")
             st.markdown("**💰 Lista de Requerimientos y Costos del Evento (Borrador)**")
-            st.caption("Agrega aquí los materiales o servicios que se necesitarán para sumar el presupuesto estimado antes de guardar.")
+            st.caption("Agrega aquí los materiales o servicios que se necesitarán. Marca **🎭 Talento** si requiere brief para talento.")
 
-            b1, b2, b3, b4, b5 = st.columns([2.5, 1.3, 2, 1.8, 1.1])
+            b1, b2, b3, b4, b5, b6 = st.columns([2.3, 1.2, 1.8, 1.5, 0.95, 1.0])
             borr_nom = b1.text_input("Concepto:", placeholder="Ej. Tazas / Portagafetes / Edecán", key="borr_it_nom")
             borr_cos = b2.number_input("Costo ($):", min_value=0.0, step=50.0, key="borr_it_cos")
             borr_not = b3.text_input("Nota / Stock:", placeholder="Ej. Hay en stock", key="borr_it_not")
             borr_res = b4.text_input("Responsable:", placeholder="Ej. Compras / Mkt", key="borr_it_res")
             b5.write("")
             b5.write("")
-            if b5.button("➕ Agregar", key="btn_add_borr_item", use_container_width=True):
+            borr_tal = b5.checkbox("🎭 Talento", key="borr_it_tal")
+            b6.write("")
+            b6.write("")
+            if b6.button("➕ Agregar", key="btn_add_borr_item", use_container_width=True):
                 if borr_nom.strip():
                     st.session_state.borrador_items_evento.append({
                         "id": uuid.uuid4().hex[:6],
@@ -1287,6 +1757,8 @@ def render():
                         "decision": "⏳ Pendiente",
                         "aprobado": False,
                         "pagado": False,
+                        "es_talento": borr_tal,
+                        "requerimientos_talento": "",
                     })
                     st.rerun()
                 else:
@@ -1299,7 +1771,8 @@ def render():
                         suma_borr += float(it_b["costo"])
                         col_bi1, col_bi2 = st.columns([5, 1])
                         nota_b = f" *({it_b['nota']})*" if it_b["nota"] else ""
-                        col_bi1.write(f"**{idx_b + 1}. {it_b['concepto']}** — Costo: **${it_b['costo']:,.2f}**{nota_b} | Resp: {it_b['responsable']}")
+                        tal_b = " • `🎭 Talento`" if it_b.get("es_talento") else ""
+                        col_bi1.write(f"**{idx_b + 1}. {it_b['concepto']}** — Costo: **${it_b['costo']:,.2f}**{nota_b} | Resp: {it_b['responsable']}{tal_b}")
                         if col_bi2.button("🗑️", key=f"del_borr_it_{it_b['id']}"):
                             st.session_state.borrador_items_evento.pop(idx_b)
                             st.rerun()
@@ -1324,6 +1797,8 @@ def render():
                         "fecha_inicio": fecha_ini.strftime("%Y-%m-%d"),
                         "fecha_fin": fecha_fin.strftime("%Y-%m-%d"),
                         "horario": horario_ev.strip() or "Por definir",
+                        "url_maps": url_maps_new.strip(),
+                        "direccion_completa": dir_completa_new.strip(),
                         "ventas_proyectadas": int(ventas_proy_ev),
                         "objetivo": obj_ev.strip(),
                         "descripcion": desc_ev.strip(),
@@ -1337,6 +1812,8 @@ def render():
                     _persistir_todo(db)
                     st.session_state.borrador_items_evento = []
                     st.session_state.m4_mostrar_nuevo_ev = False
+                    st.session_state.pop("new_ev_url_maps", None)
+                    st.session_state.pop("new_ev_dir_completa", None)
                     st.success(f"Requerimiento '{nombre_ev}' guardado correctamente.")
                     st.rerun()
 
@@ -1385,7 +1862,7 @@ def render():
 
     st.progress(min(avance_pct / 100.0, 1.0), text=f"Progreso general del evento: {avance_pct:.0f}% • Meta de ventas: {ventas_unidades} unidades")
 
-    with st.expander("✏️ Editar Datos Generales / Alcance y Logística del Evento", expanded=False):
+    with st.expander("✏️ Editar Datos Generales / Ubicación Maps / Alcance y Logística del Evento", expanded=False):
         ed1, ed2 = st.columns(2)
         ev_actual["nombre"] = ed1.text_input("Nombre del evento:", value=ev_actual["nombre"], key=f"ed_nom_{id_ev_activo}")
         marcas_validas = [m for m in ev_actual.get("marcas", []) if m in todas_las_marcas]
@@ -1405,8 +1882,40 @@ def render():
         ev_actual["fecha_fin"] = max(n_ini, n_fin).strftime("%Y-%m-%d")
         ev_actual["ventas_proyectadas"] = ed8.number_input("Ventas proyectadas (unidades):", min_value=0, value=ventas_unidades, step=1, key=f"ed_vta_{id_ev_activo}")
 
+        # Ubicación con Google Maps y extracción automática de dirección escrita
+        st.markdown("**📍 Ubicación del Evento (Google Maps)**")
+        gm_ed1, gm_ed2 = st.columns([3.2, 1.2])
+        ed_maps_in = gm_ed1.text_input(
+            "Enlace de Google Maps (o busca el lugar para jalar la dirección):",
+            value=ev_actual.get("url_maps", ""),
+            placeholder="https://maps.app.goo.gl/... o 'Circo Volador CDMX'",
+            key=f"ed_maps_in_{id_ev_activo}",
+        )
+        gm_ed2.write("")
+        gm_ed2.write("")
+        if gm_ed2.button("📍 Jalar Dirección de Maps", key=f"btn_ed_maps_{id_ev_activo}", use_container_width=True):
+            if ed_maps_in.strip():
+                with st.spinner("Extrayendo dirección completa desde Google Maps..."):
+                    res_geo_ed = _extraer_info_google_maps(ed_maps_in, google_api_key)
+                    ev_actual["url_maps"] = res_geo_ed["url_maps"]
+                    if res_geo_ed["direccion"]:
+                        ev_actual["direccion_completa"] = res_geo_ed["direccion"]
+                    _persistir_todo(db)
+                    st.success("Dirección actualizada desde Google Maps.")
+                    st.rerun()
+
+        ev_actual["url_maps"] = ed_maps_in.strip()
+        ev_actual["direccion_completa"] = st.text_input(
+            "Dirección completa escrita:",
+            value=ev_actual.get("direccion_completa", ""),
+            placeholder="Calle, número, colonia, municipio/alcaldía, estado, C.P.",
+            key=f"ed_dir_comp_{id_ev_activo}",
+        )
+        if ev_actual.get("url_maps"):
+            st.link_button("🗺️ Ver Ubicación en Google Maps ↗", ev_actual["url_maps"])
+
         ev_actual["objetivo"] = st.text_area("Objetivo:", value=ev_actual.get("objetivo", ""), key=f"ed_obj_{id_ev_activo}")
-        ev_actual["descripcion"] = st.text_area("Alcance, ubicación y detalles generales:", value=ev_actual.get("descripcion", ""), key=f"ed_des_{id_ev_activo}")
+        ev_actual["descripcion"] = st.text_area("Alcance y detalles generales:", value=ev_actual.get("descripcion", ""), key=f"ed_des_{id_ev_activo}")
 
         inc_log_edit = st.checkbox(
             "📋 Incluir detalles de logística interna y dinámicas en Alcance",
