@@ -4,9 +4,11 @@ import os
 import re
 import json
 import uuid
+import urllib.parse
 from datetime import datetime
 from PIL import Image, ImageDraw, ImageFont
 import pandas as pd
+import requests
 import streamlit as st
 
 try:
@@ -18,16 +20,14 @@ except ImportError:
 
 from google import genai
 from storage import guardar_datos
-from modulos.modulo3 import _convertir_url_sheet_a_csv, _obtener_bytes_imagen, _es_video
 from modulos.modulo5 import (
     _extraer_sheet_id,
     _descargar_hoja_cruda,
-    _extraer_datos_zona_autoestrena,
-    _extraer_datos_grafica_contenido,
+    _extraer_datos_hoja_embudo_comercial,
+    _extraer_datos_hoja_contenido,
     _calcular_salud_inversion,
     _clave_orden_mes,
-    _es_zona_autoestrena,
-    _normalizar_texto
+    _normalizar_texto,
 )
 
 CARPETA_ALMACEN = "almacen_creativo_files"
@@ -38,7 +38,7 @@ EXTENSIONES_BOVEDA = [
     "pdf",
     "png", "jpg", "jpeg", "webp",
     "xlsx", "xls", "csv",
-    "docx", "doc", "pptx", "txt"
+    "docx", "doc", "pptx", "txt",
 ]
 
 PALETA_CARPETAS = [
@@ -54,12 +54,14 @@ PALETA_CARPETAS = [
 MESES_NUM_A_ES = {
     1: "ENERO", 2: "FEBRERO", 3: "MARZO", 4: "ABRIL",
     5: "MAYO", 6: "JUNIO", 7: "JULIO", 8: "AGOSTO",
-    9: "SEPTIEMBRE", 10: "OCTUBRE", 11: "NOVIEMBRE", 12: "DICIEMBRE"
+    9: "SEPTIEMBRE", 10: "OCTUBRE", 11: "NOVIEMBRE", 12: "DICIEMBRE",
 }
 
 
+# =============================================================================
+# HELPERS AUTOCONTENIDOS (SIN DEPENDENCIAS FRÁGILES DE MÓDULO 3 O MÓDULO 5)
+# =============================================================================
 def _obtener_api_key(db):
-    """Obtiene la API Key de Gemini desde entorno, secrets o sesión."""
     key_env = os.getenv("GEMINI_API_KEY", "").strip()
     if key_env:
         return key_env
@@ -72,8 +74,50 @@ def _obtener_api_key(db):
     return str(db.get("gemini_api_key", "")).strip()
 
 
+def _es_video(ruta_o_url):
+    if not ruta_o_url:
+        return False
+    clean = str(ruta_o_url).split("?")[0].lower().strip()
+    return clean.endswith((".mp4", ".mov", ".avi", ".webm", ".mkv"))
+
+
+def _obtener_bytes_imagen(ruta_o_url):
+    if not ruta_o_url:
+        return None
+    s = str(ruta_o_url).strip()
+    if os.path.exists(s):
+        try:
+            with open(s, "rb") as f:
+                return f.read()
+        except Exception:
+            return None
+    if s.startswith("http://") or s.startswith("https://"):
+        url_fetch = s
+        m_drive = re.search(r"/file/d/([a-zA-Z0-9_-]+)", s) or re.search(r"[?&]id=([a-zA-Z0-9_-]+)", s)
+        if "drive.google.com" in s and m_drive:
+            url_fetch = f"https://drive.google.com/uc?export=download&id={m_drive.group(1)}"
+        try:
+            resp = requests.get(url_fetch, headers={"User-Agent": "Mozilla/5.0"}, timeout=12)
+            if resp.status_code == 200 and resp.content:
+                ctype = resp.headers.get("Content-Type", "").lower()
+                if "text/html" not in ctype:
+                    return resp.content
+        except Exception:
+            return None
+    return None
+
+
+def _convertir_url_sheet_a_csv(url):
+    sid = _extraer_sheet_id(url)
+    if not sid:
+        return None
+    m_gid = re.search(r"[#&?]gid=([0-9]+)", str(url))
+    if m_gid:
+        return f"https://docs.google.com/spreadsheets/d/{sid}/export?format=csv&gid={m_gid.group(1)}"
+    return f"https://docs.google.com/spreadsheets/d/{sid}/export?format=csv"
+
+
 def _obtener_icono_archivo(nombre_archivo):
-    """Devuelve un ícono descriptivo según la extensión del archivo."""
     ext = os.path.splitext(str(nombre_archivo).lower())[1]
     if ext in (".xlsx", ".xls", ".csv"):
         return "📊"
@@ -91,7 +135,6 @@ def _obtener_icono_archivo(nombre_archivo):
 
 
 def _etiqueta_enlace_externo(url):
-    """Identifica automáticamente si el enlace es Google Sheets, Google Docs, Drive, Canva, etc."""
     u = str(url).lower().strip()
     if "docs.google.com/spreadsheets" in u:
         return "📊 Abrir Google Sheets"
@@ -109,16 +152,15 @@ def _etiqueta_enlace_externo(url):
 
 
 def _cargar_fuente_pdf(size, bold=False):
-    """Carga tipografía TrueType limpia (Windows/Linux) con respaldo automático."""
     rutas_bold = [
         "C:/Windows/Fonts/segoeuib.ttf",
         "C:/Windows/Fonts/arialbd.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
     ]
     rutas_reg = [
         "C:/Windows/Fonts/segoeui.ttf",
         "C:/Windows/Fonts/arial.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     ]
     candidatos = rutas_bold if bold else rutas_reg
     for ruta in candidatos:
@@ -131,7 +173,6 @@ def _cargar_fuente_pdf(size, bold=False):
 
 
 def _envolver_texto_pil(draw, texto, font, max_width):
-    """Divide un párrafo en líneas que quepan dentro del ancho máximo en píxeles."""
     palabras = str(texto).split()
     if not palabras:
         return []
@@ -149,11 +190,10 @@ def _envolver_texto_pil(draw, texto, font, max_width):
     return lineas
 
 
+# =============================================================================
+# RENDERIZADOR DE PDF CONSOLIDADO DE KPI DASHBOARD
+# =============================================================================
 def _dibujar_pagina_kpi_marca_pil(marca_nombre, mes_etiqueta, info_marca):
-    """
-    Renderiza en alta resolución (1600 x 1160 px) una página ejecutiva de KPI Dashboard
-    para exportarla dentro del PDF consolidado.
-    """
     W, H = 1600, 1160
     img = Image.new("RGB", (W, H), "#FFFFFF")
     draw = ImageDraw.Draw(img)
@@ -177,7 +217,6 @@ def _dibujar_pagina_kpi_marca_pil(marca_nombre, mes_etiqueta, info_marca):
     justif = info_marca.get("justif_mercado", "")
     vendedores = info_marca.get("vendedores", [])
     contenidos = info_marca.get("contenidos", [])
-    es_zae = info_marca.get("es_zae", False)
 
     alcance = int(embudo.get("Alcance", 0))
     leads = int(embudo.get("Resultados (WhatsApp)", 0))
@@ -196,7 +235,7 @@ def _dibujar_pagina_kpi_marca_pil(marca_nombre, mes_etiqueta, info_marca):
 
     pasos = [
         ("ALC", "#F59E0B", "#64748B", "ALCANCE"),
-        ("WA", "#0D9488", "#0D9488", "LEADS WA"),
+        ("RES", "#0D9488", "#0D9488", "LEADS"),
         ("CIT", "#EF4444", "#EF4444", "CITAS"),
         ("VTA", "#F59E0B", "#F59E0B", "VENTAS"),
         ("$$$", "#3B82F6", "#3B82F6", "COSTOS"),
@@ -216,7 +255,7 @@ def _dibujar_pagina_kpi_marca_pil(marca_nombre, mes_etiqueta, info_marca):
     # Fila de 6 tarjetas KPI
     kpis_6 = [
         ("INVERSIÓN", f"${inversion:,.0f}", "#0F766E", "$", [45, 60, 75, 65, 90, 100]),
-        ("LEADS WA", f"{leads:,}", "#F59E0B", "W", [50, 70, 60, 85, 95, 100]),
+        ("LEADS / RES.", f"{leads:,}", "#F59E0B", "W", [50, 70, 60, 85, 95, 100]),
         ("CITAS ASIST.", f"{citas:,}", "#4F46E5", "C", [40, 65, 80, 70, 85, 95]),
         ("VENTAS", f"{ventas:,}", "#0D9488", "V", [35, 55, 70, 80, 90, 100]),
         ("CPL / CAC", f"${(cac if cac > 0 else cpl):,.2f}", "#EF4444", "!", [90, 75, 65, 60, 50, 45]),
@@ -275,7 +314,7 @@ def _dibujar_pagina_kpi_marca_pil(marca_nombre, mes_etiqueta, info_marca):
         draw.rounded_rectangle(
             [cx_panel - bar_w // 2, ey + 26, cx_panel + bar_w // 2, ey + 52],
             radius=8,
-            fill=e_col
+            fill=e_col,
         )
 
     # Panel 2: Contenido Más Efectivo
@@ -312,13 +351,13 @@ def _dibujar_pagina_kpi_marca_pil(marca_nombre, mes_etiqueta, info_marca):
     else:
         draw.text((p2_x0 + 130, y_mid0 + 190), "Sin detalle de anuncios en este periodo", fill="#64748B", font=f_body)
 
-    # Panel 3: Vendedores o Costos Unitarios
+    # Panel 3: Asesores o Costos Unitarios
     p3_x0, p3_x1 = 1105, W - 48
     draw.rounded_rectangle([p3_x0, y_mid0, p3_x1, y_mid1], radius=14, fill="#FFFFFF", outline="#CBD5E1", width=2)
     draw.rectangle([p3_x0 + 18, y_mid0 + 18, p3_x0 + 24, y_mid0 + 38], fill="#0F766E")
 
-    if es_zae and vendedores:
-        draw.text((p3_x0 + 34, y_mid0 + 19), "EFECTIVIDAD VENDEDORES (META 50%)", fill="#0F172A", font=f_sec_title)
+    if vendedores:
+        draw.text((p3_x0 + 34, y_mid0 + 19), "EFECTIVIDAD ASESORES (META 50%)", fill="#0F172A", font=f_sec_title)
         for idx_v, v in enumerate(vendedores[:5]):
             vy = y_mid0 + 72 + idx_v * 62
             ef_v = float(v.get("Efectividad (%)", 0))
@@ -384,7 +423,7 @@ def _dibujar_pagina_kpi_marca_pil(marca_nombre, mes_etiqueta, info_marca):
     anillos = [
         (f"{score}%", "#0F766E", "Salud Inversión"),
         (f"{ef_cierre:.0f}%", "#F59E0B", "Cierre Cita→Venta"),
-        (f"{pct_vend_ok}%", "#4F46E5", "Meta Vendedores"),
+        (f"{pct_vend_ok}%", "#4F46E5", "Meta Asesores"),
     ]
     for idx_r, (r_val, r_col, r_lbl) in enumerate(anillos):
         rcx = b2_x0 + 95 + idx_r * 162
@@ -399,7 +438,6 @@ def _dibujar_pagina_kpi_marca_pil(marca_nombre, mes_etiqueta, info_marca):
 
 
 def _generar_pdf_consolidado_mes(mes_etiqueta, datos_marcas_mes):
-    """Combina las páginas KPI Dashboard de todas las marcas en un único PDF descargable."""
     paginas_img = []
     for marca_nom, info_m in datos_marcas_mes.items():
         pagina = _dibujar_pagina_kpi_marca_pil(marca_nom, mes_etiqueta, info_m)
@@ -414,53 +452,54 @@ def _generar_pdf_consolidado_mes(mes_etiqueta, datos_marcas_mes):
         format="PDF",
         resolution=150.0,
         save_all=True,
-        append_images=paginas_img[1:]
+        append_images=paginas_img[1:],
     )
     buffer_pdf.seek(0)
     return buffer_pdf.getvalue()
 
 
 def _recopilar_datos_consolidados_por_mes(db):
-    """Consolida los resultados de TODAS las marcas organizados por título de mes."""
+    """Consolida los resultados de TODAS las marcas desde la estructura actual del Módulo 5."""
     todas_las_marcas = list(db.get("marcas", {}).keys())
     cfg_res = db.get("config_resultados", {})
     historial_anual = cfg_res.get("historial_anual", {})
-    url_maestra = cfg_res.get("url_archivo_maestro", "")
-    sheet_id = _extraer_sheet_id(url_maestra)
-
-    df_segunda_etapa = None
-    df_grafica_cont = None
-    if sheet_id:
-        try:
-            df_segunda_etapa = _descargar_hoja_cruda(sheet_id, "SEGUNDA ETAPA ZONA AUTOESTRENA")
-        except Exception:
-            pass
-        try:
-            df_grafica_cont = _descargar_hoja_cruda(sheet_id, "GRAFICA CONTENIDO")
-        except Exception:
-            pass
-
-    datos_zae_live = _extraer_datos_zona_autoestrena(df_segunda_etapa) if df_segunda_etapa is not None else {}
+    por_marca_cfg = cfg_res.get("por_marca", {})
 
     consolidado = {}
 
     for marca in todas_las_marcas:
-        es_zae = _es_zona_autoestrena(marca)
-        datos_cont_marca = _extraer_datos_grafica_contenido(df_grafica_cont, marca) if df_grafica_cont is not None else {}
-        hist_m = historial_anual.get(marca, {})
+        m_cfg = por_marca_cfg.get(marca, {})
+        sheet_id = _extraer_sheet_id(m_cfg.get("sheet_url", ""))
+        datos_embudo_sh = {}
+        datos_cont_sh = {}
 
-        meses_marca = set(hist_m.keys()) | set(datos_cont_marca.keys())
-        if es_zae:
-            meses_marca |= set(datos_zae_live.keys())
+        if sheet_id:
+            if m_cfg.get("hoja_principal"):
+                try:
+                    df_p1 = _descargar_hoja_cruda(sheet_id, m_cfg["hoja_principal"])
+                    datos_embudo_sh = _extraer_datos_hoja_embudo_comercial(df_p1)
+                    if not datos_embudo_sh:
+                        datos_cont_sh = _extraer_datos_hoja_contenido(df_p1, marca)
+                except Exception:
+                    pass
+            if m_cfg.get("hoja_secundaria"):
+                try:
+                    df_p2 = _descargar_hoja_cruda(sheet_id, m_cfg["hoja_secundaria"])
+                    datos_cont_sh = _extraer_datos_hoja_contenido(df_p2, marca)
+                except Exception:
+                    pass
+
+        hist_m = historial_anual.get(marca, {})
+        meses_marca = set(hist_m.keys()) | set(datos_embudo_sh.keys()) | set(datos_cont_sh.keys())
 
         for mes_lbl in meses_marca:
-            if es_zae and mes_lbl in datos_zae_live:
-                embudo = datos_zae_live[mes_lbl]["embudo"]
-                costos = datos_zae_live[mes_lbl]["costos"]
-                vendedores = datos_zae_live[mes_lbl]["vendedores"]
-            elif mes_lbl in datos_cont_marca:
-                embudo = datos_cont_marca[mes_lbl]["embudo"]
-                costos = datos_cont_marca[mes_lbl]["costos"]
+            if mes_lbl in datos_embudo_sh:
+                embudo = datos_embudo_sh[mes_lbl]["embudo"]
+                costos = datos_embudo_sh[mes_lbl]["costos"]
+                vendedores = datos_embudo_sh[mes_lbl]["vendedores"]
+            elif mes_lbl in datos_cont_sh:
+                embudo = datos_cont_sh[mes_lbl]["embudo"]
+                costos = datos_cont_sh[mes_lbl]["costos"]
                 vendedores = []
             elif mes_lbl in hist_m:
                 h_row = hist_m[mes_lbl]
@@ -468,20 +507,20 @@ def _recopilar_datos_consolidados_por_mes(db):
                     "Alcance": h_row.get("Alcance", 0),
                     "Resultados (WhatsApp)": h_row.get("Resultados", 0),
                     "Citas Asistidas": h_row.get("Citas", 0),
-                    "Ventas Concretadas": h_row.get("Ventas", 0)
+                    "Ventas Concretadas": h_row.get("Ventas", 0),
                 }
                 costos = {
                     "Inversion": h_row.get("Inversion", 0),
                     "CPL": h_row.get("CPL", 0),
                     "CPAC": h_row.get("CPAC", 0),
-                    "CAC": h_row.get("CAC", 0)
+                    "CAC": h_row.get("CAC", 0),
                 }
                 vendedores = []
             else:
                 continue
 
-            contenidos = datos_cont_marca.get(mes_lbl, {}).get("contenidos", [])
-            score, estado_s, justif_s, _ = _calcular_salud_inversion(embudo, costos, es_zae=es_zae, marca_nombre=marca)
+            contenidos = datos_cont_sh.get(mes_lbl, {}).get("contenidos", [])
+            score, estado_s, justif_s, _ = _calcular_salud_inversion(embudo, costos, marca_nombre=marca)
 
             consolidado.setdefault(mes_lbl, {})[marca] = {
                 "embudo": embudo,
@@ -491,14 +530,12 @@ def _recopilar_datos_consolidados_por_mes(db):
                 "score": score,
                 "estado_salud": estado_s,
                 "justif_mercado": justif_s,
-                "es_zae": es_zae
             }
 
     return consolidado
 
 
 def _fecha_a_mes_etiqueta(fecha_str):
-    """Convierte fechas como '18/11/2026 10:00 AM' o '2026-11-24' a 'NOVIEMBRE 2026'."""
     s = str(fecha_str).strip()
     m_iso = re.search(r"(20\d{2})-(\d{2})", s)
     if m_iso:
@@ -514,7 +551,6 @@ def _fecha_a_mes_etiqueta(fecha_str):
 
 
 def _obtener_publicaciones_candidatas(db, marca_activa):
-    """Reúne publicaciones desde el calendario nativo y/o el Google Sheet vinculado en Módulo 3."""
     candidatas = []
     marca_norm = _normalizar_texto(marca_activa)
 
@@ -526,7 +562,7 @@ def _obtener_publicaciones_candidatas(db, marca_activa):
             "horario": item.get("HORARIO_FACEBOOK", ""),
             "mes": _fecha_a_mes_etiqueta(item.get("HORARIO_FACEBOOK", "")),
             "media": item.get("URL_IMAGEN", ""),
-            "estado": item.get("ESTADO", "Pendiente")
+            "estado": item.get("ESTADO", "Pendiente"),
         })
 
     if len(candidatas) < 5:
@@ -551,7 +587,7 @@ def _obtener_publicaciones_candidatas(db, marca_activa):
                                 "horario": horario_txt,
                                 "mes": _fecha_a_mes_etiqueta(horario_txt),
                                 "media": str(r.get("URL_IMAGEN", "")).strip() if pd.notna(r.get("URL_IMAGEN")) else "",
-                                "estado": str(r.get("ESTADO", "Pendiente")).strip()
+                                "estado": str(r.get("ESTADO", "Pendiente")).strip(),
                             })
                 except Exception:
                     pass
@@ -602,7 +638,7 @@ def render():
     almacen_db = db.setdefault("almacen_creativo", {
         "top5_curado": {},
         "prospeccion_eventos_ia": {},
-        "boveda_items": []
+        "boveda_items": [],
     })
 
     consolidado_meses = _recopilar_datos_consolidados_por_mes(db)
@@ -620,7 +656,7 @@ def render():
         "📂 Selecciona el Cajón Mensual del Archivero:",
         meses_ordenados,
         index=len(meses_ordenados) - 1,
-        key="almacen_mes_selector"
+        key="almacen_mes_selector",
     )
 
     idx_color = meses_ordenados.index(mes_activo) % len(PALETA_CARPETAS)
@@ -628,11 +664,11 @@ def render():
 
     c_mes1.markdown(
         f"<div class='folder-tab' style='background:{bg_tab}; color:{fg_tab};'>📁 EXPEDIENTE MENSUAL: {mes_activo}</div>",
-        unsafe_allow_html=True
+        unsafe_allow_html=True,
     )
 
     c_mes2.write("")
-    if c_mes2.button("🔄 Sincronizar todo el ecosistema", width="stretch"):
+    if c_mes2.button("🔄 Sincronizar todo el ecosistema", use_container_width=True):
         st.cache_data.clear()
         st.rerun()
 
@@ -642,7 +678,7 @@ def render():
         "📊 1. Consolidado Global & PDF",
         "✨ 2. Top 5 Publicaciones (Curaduría IA)",
         "🎪 3. Eventos & Prospección en Frío",
-        "🎬 4. Bóveda de Videos, Hojas y Propuestas"
+        "🎬 4. Bóveda de Videos, Hojas y Propuestas",
     ])
 
     # =========================================================================
@@ -652,7 +688,7 @@ def render():
         datos_mes = consolidado_meses.get(mes_activo, {})
 
         if not datos_mes:
-            st.info(f"Aún no hay métricas guardadas para **{mes_activo}**. Ve al Módulo 5 (Resultados) y guarda o sincroniza los reportes de este mes.")
+            st.info(f"Aún no hay métricas guardadas para **{mes_activo}**. Ve al Módulo 5 (Dashboards) y guarda o sincroniza los reportes de este mes.")
         else:
             tot_inv_global = sum(m["costos"].get("Inversion", 0) for m in datos_mes.values())
             tot_leads_global = sum(int(m["embudo"].get("Resultados (WhatsApp)", 0)) for m in datos_mes.values())
@@ -671,12 +707,12 @@ def render():
                     file_name=f"{mes_activo.replace(' ', '_')}_RESULTADOS_GLOBALES.pdf",
                     mime="application/pdf",
                     type="primary",
-                    width="stretch"
+                    use_container_width=True,
                 )
 
             k1, k2, k3, k4, k5 = st.columns(5)
             k1.metric("Inversión Global", f"${tot_inv_global:,.2f}")
-            k2.metric("Leads Totales (WA)", f"{tot_leads_global:,}")
+            k2.metric("Leads Totales", f"{tot_leads_global:,}")
             k3.metric("Citas Asistidas", f"{tot_citas_global:,}")
             k4.metric("Ventas Concretadas", f"{tot_ventas_global:,}")
             k5.metric("Salud Promedio", f"{salud_prom_global} / 100")
@@ -686,16 +722,16 @@ def render():
                 filas_comp.append({
                     "Marca": m_nom,
                     "Alcance": int(m_inf["embudo"].get("Alcance", 0)),
-                    "Leads WA": int(m_inf["embudo"].get("Resultados (WhatsApp)", 0)),
+                    "Leads / Res.": int(m_inf["embudo"].get("Resultados (WhatsApp)", 0)),
                     "Citas": int(m_inf["embudo"].get("Citas Asistidas", 0)),
                     "Ventas": int(m_inf["embudo"].get("Ventas Concretadas", 0)),
                     "Inversión ($)": round(float(m_inf["costos"].get("Inversion", 0)), 2),
                     "CPL ($)": round(float(m_inf["costos"].get("CPL", 0)), 2),
                     "CAC ($)": round(float(m_inf["costos"].get("CAC", 0)), 2),
-                    "Salud": f"{m_inf['score']}/100 ({m_inf['estado_salud']})"
+                    "Salud": f"{m_inf['score']}/100 ({m_inf['estado_salud']})",
                 })
             df_comp = pd.DataFrame(filas_comp)
-            st.dataframe(df_comp, width="stretch", hide_index=True)
+            st.dataframe(df_comp, use_container_width=True, hide_index=True)
 
             if PLOTLY_INSTALLED and len(df_comp) > 0:
                 g1, g2 = st.columns(2)
@@ -703,11 +739,11 @@ def render():
                     fig_g1 = px.bar(
                         df_comp,
                         x="Marca",
-                        y="Leads WA",
+                        y="Leads / Res.",
                         color="Marca",
-                        text="Leads WA",
+                        text="Leads / Res.",
                         title=f"💬 Leads Generados por Marca — {mes_activo}",
-                        color_discrete_sequence=["#0F766E", "#D97706", "#4F46E5", "#E11D48"]
+                        color_discrete_sequence=["#0F766E", "#D97706", "#4F46E5", "#E11D48"],
                     )
                     fig_g1.update_layout(template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", showlegend=False, height=340)
                     st.plotly_chart(fig_g1, use_container_width=True)
@@ -720,7 +756,7 @@ def render():
                         color="Marca",
                         text_auto=".2s",
                         title=f"💰 Distribución de Inversión — {mes_activo}",
-                        color_discrete_sequence=["#0F766E", "#D97706", "#4F46E5", "#E11D48"]
+                        color_discrete_sequence=["#0F766E", "#D97706", "#4F46E5", "#E11D48"],
                     )
                     fig_g2.update_layout(template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", showlegend=False, height=340)
                     st.plotly_chart(fig_g2, use_container_width=True)
@@ -737,7 +773,7 @@ def render():
         col_cur1, col_cur2 = st.columns([2, 1])
         col_cur1.info(f"Publicaciones disponibles detectadas para **{marca_activa}**: **{len(candidatas)}**")
 
-        if col_cur2.button("✨ Curar Top 5 Piezas con IA", type="primary", width="stretch", key=f"btn_curar_{marca_activa}"):
+        if col_cur2.button("✨ Curar Top 5 Piezas con IA", type="primary", use_container_width=True, key=f"btn_curar_{marca_activa}"):
             if not candidatas:
                 st.warning("No se encontraron publicaciones para esta marca en el Módulo 3.")
             elif not api_key:
@@ -756,7 +792,7 @@ def render():
                             for c in candidatas[:25]
                         ])
                         prompt_cur = f"""
-                        Eres Director Creativo de una agencia de marketing automotriz y biker en México.
+                        Eres Director Creativo de una agencia de marketing y publicidad en México.
                         Analiza estas publicaciones de la marca '{marca_activa}' y selecciona EXACTAMENTE las 5 más vistosas, creativas, llamativas e ideales para mostrar en un portafolio de casos de éxito.
                         Prioriza las que tengan imagen/video y mejor gancho comercial.
 
@@ -807,7 +843,7 @@ def render():
                             else:
                                 img_b = _obtener_bytes_imagen(media_url)
                                 if img_b:
-                                    st.image(img_b, width="stretch")
+                                    st.image(img_b, use_container_width=True)
                                 else:
                                     st.info("🖼️ Pieza gráfica vinculada")
                         else:
@@ -841,7 +877,7 @@ def render():
         zona_prosp = st.text_input(
             "Zona geográfica prioritaria para prospección en frío:",
             value="CDMX y Estado de México (Ecatepec, Azcapotzalco, Tlalnepantla, Vallejo, Naucalpan)",
-            key=f"zona_prosp_{marca_activa}"
+            key=f"zona_prosp_{marca_activa}",
         )
 
         if st.button(f"🚀 Generar Ideas de Eventos y Prospectos en Frío para {marca_activa}", type="primary", key=f"btn_prosp_{marca_activa}"):
@@ -852,10 +888,6 @@ def render():
                     with st.spinner("Investigando oportunidades de eventos y empresas prospecto en CDMX / Edomex..."):
                         prompt_b2b = f"""
                         Actúa como Director Comercial y de Eventos B2B en México para la marca: **{marca_activa}**.
-                        Contexto del negocio:
-- Zona Auto Estrena / TVS Venta de Carpio: Venta y financiamiento de motocicletas y vehículos en CDMX y Edomex.
-- Banda Biker: GPS, rastreo satelital, corte de corriente y accesorios para motos y flotillas.
-- Lead Zone Pro: Agencia de marketing digital, generación de leads y pauta Meta Ads para negocios.
                         Zona de interés: {zona_prosp}.
 
                         Genera dos secciones estructuradas:
@@ -866,7 +898,7 @@ def render():
                         Presenta una tabla Markdown con las columnas:
                         | Giro / Sector | Empresa o Marca Prospecto | Dirección / Zona (CDMX - Edomex) | Teléfono / Contacto Público | Propuesta de Valor en Frío |
 
-                        Incluye empresas reales reconocidas con operación en esas zonas (ej. empresas de mensajería, seguridad privada, parques industriales, flotillas de reparto, distribuidoras, concesionarios o corporativos según corresponda a {marca_activa}) con sus teléfonos corporativos públicos y direcciones de sucursal o matriz.
+                        Incluye empresas reales reconocidas con operación en esas zonas acordes al giro de {marca_activa} con sus teléfonos corporativos públicos y direcciones de sucursal o matriz.
                         """
                         client = genai.Client(api_key=api_key)
                         resp = client.models.generate_content(model="gemini-2.5-flash", contents=prompt_b2b)
@@ -890,7 +922,7 @@ def render():
 
         with st.expander("➕ Archivar Nuevo Proyecto, Carpeta o Propuesta (Carga Múltiple)", expanded=True):
             v1, v2, v3 = st.columns(3)
-            tit_item = v1.text_input("Título del proyecto / paquete:", placeholder="Ej. ISLA PLAZA PERINORTE / Campaña Buen Fin")
+            tit_item = v1.text_input("Título del proyecto / paquete:", placeholder="Ej. Campaña Buen Fin / Propuesta Comercial")
             cat_item = v2.selectbox(
                 "Categoría:",
                 [
@@ -899,8 +931,8 @@ def render():
                     "🎬 Video / Reel",
                     "🏆 Caso de Éxito",
                     "🎨 Diseño / Campaña",
-                    "📁 Proyecto Especial"
-                ]
+                    "📁 Proyecto Especial",
+                ],
             )
             mes_item = v3.selectbox("Cajón Mensual:", meses_ordenados, index=meses_ordenados.index(mes_activo))
 
@@ -909,7 +941,7 @@ def render():
                 "Subir uno o varios archivos simultáneamente (Excel, CSV, Word, PDF, Videos, Imágenes):",
                 type=EXTENSIONES_BOVEDA,
                 accept_multiple_files=True,
-                key="up_boveda_multi_m6"
+                key="up_boveda_multi_m6",
             )
             if archivos_bov:
                 v4.caption(f"✅ **{len(archivos_bov)} archivo(s) seleccionados:** {', '.join([f.name for f in archivos_bov])}")
@@ -917,10 +949,10 @@ def render():
             enlaces_bov_txt = v5.text_area(
                 "Enlaces de Google Sheets, Google Docs, Drive o Canva (uno por línea):",
                 height=105,
-                placeholder="https://docs.google.com/spreadsheets/d/...\nhttps://docs.google.com/document/d/..."
+                placeholder="https://docs.google.com/spreadsheets/d/...\nhttps://docs.google.com/document/d/...",
             )
 
-            notas_bov = st.text_area("Notas, acuerdos o resultados obtenidos:", height=70, placeholder="Ej. Propuesta económica en Excel, presentación ejecutiva y renders de isla...")
+            notas_bov = st.text_area("Notas, acuerdos o resultados obtenidos:", height=70, placeholder="Ej. Propuesta económica en Excel, presentación ejecutiva y creativos...")
 
             if st.button("💾 Guardar en Almacén Creativo", type="primary"):
                 if not tit_item.strip():
@@ -935,7 +967,7 @@ def render():
                                 f_out.write(f_up.getbuffer())
                             lista_archivos_guardados.append({
                                 "nombre_original": f_up.name,
-                                "ruta": ruta_f
+                                "ruta": ruta_f,
                             })
 
                     lista_enlaces_guardados = [
@@ -951,7 +983,7 @@ def render():
                         "archivos": lista_archivos_guardados,
                         "enlaces": lista_enlaces_guardados,
                         "notas": notas_bov.strip(),
-                        "fecha_registro": datetime.now().strftime("%d/%m/%Y")
+                        "fecha_registro": datetime.now().strftime("%d/%m/%Y"),
                     })
                     guardar_datos(db)
                     st.success(f"Archivado '{tit_item.strip()}' en el cajón de {mes_item} con {len(lista_archivos_guardados)} archivo(s) y {len(lista_enlaces_guardados)} enlace(s).")
@@ -962,7 +994,7 @@ def render():
             "Mostrar expedientes de:",
             [f"📂 Solo cajón activo ({mes_activo})", f"🗄️ Todos los cajones de {marca_activa}"],
             horizontal=True,
-            key=f"filtro_bov_{marca_activa}"
+            key=f"filtro_bov_{marca_activa}",
         )
 
         if filtro_cajon.startswith("📂"):
@@ -984,7 +1016,7 @@ def render():
                 if not archivos_item and it.get("archivo"):
                     archivos_item = [{
                         "nombre_original": os.path.basename(it["archivo"]),
-                        "ruta": it["archivo"]
+                        "ruta": it["archivo"],
                     }]
 
                 enlaces_item = list(it.get("enlaces", []))
@@ -996,7 +1028,7 @@ def render():
                     head_c1.markdown(f"#### {it['titulo']}  —  `{it['categoria']}`")
                     head_c1.caption(f"🏢 {it['marca']} • 📂 Cajón: **{it['mes']}** • Archivado: {it.get('fecha_registro', '')} • 📎 {len(archivos_item)} archivo(s) • 🔗 {len(enlaces_item)} enlace(s)")
 
-                    if head_c2.button("🗑️ Eliminar", key=f"del_bov_{it['id']}", width="stretch"):
+                    if head_c2.button("🗑️ Eliminar", key=f"del_bov_{it['id']}", use_container_width=True):
                         for a_dict in archivos_item:
                             r_del = a_dict.get("ruta", "")
                             if r_del and os.path.exists(r_del):
@@ -1015,7 +1047,7 @@ def render():
                         cols_links = st.columns(min(len(enlaces_item), 3))
                         for idx_l, url_ext in enumerate(enlaces_item):
                             lbl_btn = _etiqueta_enlace_externo(url_ext)
-                            cols_links[idx_l % 3].link_button(lbl_btn, url_ext, width="stretch")
+                            cols_links[idx_l % 3].link_button(lbl_btn, url_ext, use_container_width=True)
 
                     if archivos_item:
                         cols_files = st.columns(min(len(archivos_item), 3))
@@ -1030,7 +1062,7 @@ def render():
                                     if _es_video(ruta_f):
                                         st.video(ruta_f)
                                     elif ruta_f.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
-                                        st.image(ruta_f, width="stretch")
+                                        st.image(ruta_f, use_container_width=True)
 
                                     with open(ruta_f, "rb") as f_dl:
                                         st.download_button(
@@ -1038,7 +1070,7 @@ def render():
                                             data=f_dl.read(),
                                             file_name=nom_orig,
                                             key=f"dl_bov_{it['id']}_{idx_f}",
-                                            width="stretch"
+                                            use_container_width=True,
                                         )
                                 else:
                                     st.caption(f"⚠️ Archivo no encontrado: {nom_orig}")
