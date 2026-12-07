@@ -94,15 +94,34 @@ def _obtener_integrantes_cuenta(id_cuenta):
     return nombres
 
 
+def usuario_puede_accionar_videollamada(usuario_actual=None):
+    usr = usuario_actual if usuario_actual is not None else (st.session_state.get("usuario_activo") or {})
+    if st.session_state.get("es_super_admin_plataforma"):
+        return True
+    rol = str(usr.get("rol", "")).strip().lower()
+    if rol in ("administrador", "admin", "superadministrador", "líder", "lider"):
+        return True
+    if "puede_videollamada" in usr:
+        return bool(usr.get("puede_videollamada"))
+    permisos = usr.get("permisos") or []
+    return "📹 videollamada" in permisos or "videollamada" in permisos
+
+
 def alerta_visible_para_usuario(alerta, usuario_actual):
+    nombre_usr = (usuario_actual or {}).get("nombre", "").strip().lower()
+    creador = str(alerta.get("creado_por", "")).strip().lower()
+    excluir_creador = bool(alerta.get("excluir_creador", False))
+
+    if excluir_creador and nombre_usr and creador == nombre_usr:
+        return False
+
     destino_tipo = alerta.get("destino_tipo", "equipo")
     if destino_tipo == "equipo":
         return True
-    nombre_usr = (usuario_actual or {}).get("nombre", "").strip().lower()
-    creador = alerta.get("creado_por", "").strip().lower()
-    destino_persona = alerta.get("destino_persona", "").strip().lower()
+
+    destino_persona = str(alerta.get("destino_persona", "")).strip().lower()
     if destino_tipo in ("mi", "persona"):
-        return nombre_usr == destino_persona or nombre_usr == creador
+        return nombre_usr == destino_persona or (not excluir_creador and nombre_usr == creador)
     return True
 
 
@@ -270,7 +289,7 @@ def _resolver_alerta_por_id(alerta_id, nota_resolucion=""):
 
     st.session_state.alerta_resolviendo_id = None
     st.session_state.alerta_postergando_id = None
-    if st.session_state.get("aviso_lateral_activo", {}) and st.session_state["aviso_lateral_activo"].get("alerta_id") == alerta_id:
+    if isinstance(st.session_state.get("aviso_lateral_activo"), dict) and st.session_state["aviso_lateral_activo"].get("alerta_id") == alerta_id:
         st.session_state.aviso_lateral_activo = None
 
 
@@ -294,7 +313,7 @@ def _postergar_alerta_por_id(alerta_id, minutos=30):
     todas_alertas[id_cuenta]["activas"] = activas
     _guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
     st.session_state.alerta_postergando_id = None
-    if st.session_state.get("aviso_lateral_activo", {}) and st.session_state["aviso_lateral_activo"].get("alerta_id") == alerta_id:
+    if isinstance(st.session_state.get("aviso_lateral_activo"), dict) and st.session_state["aviso_lateral_activo"].get("alerta_id") == alerta_id:
         st.session_state.aviso_lateral_activo = None
 
 
@@ -317,103 +336,37 @@ def activar_aviso_en_hora(alerta, clave_unica):
         "nivel": nv if nv in ("verde", "amarillo", "rojo") else "verde",
         "clave": clave_unica,
         "alerta_id": alerta.get("id"),
+        "tipo_aviso": alerta.get("tipo_aviso", "alerta"),
+        "url_videollamada": alerta.get("url_videollamada", ""),
         "hora": a_formato_12h(ahora_loc),
     }
 
 
-def render_aviso_flotante_lateral_derecho():
-    """Aviso visual a la derecha con botones directos de Resolver y Postergar."""
-    aviso = st.session_state.get("aviso_lateral_activo")
-    if not aviso:
-        return
-
-    aid = aviso.get("alerta_id")
-    nv = aviso.get("nivel", "verde")
-    colores_nivel = {
-        "verde": ("#22c55e", "rgba(34, 197, 94, 0.22)", "rgba(34, 197, 94, 0.85)"),
-        "amarillo": ("#eab308", "rgba(234, 179, 8, 0.22)", "rgba(234, 179, 8, 0.85)"),
-        "rojo": ("#ef4444", "rgba(239, 68, 68, 0.25)", "rgba(239, 68, 68, 0.9)"),
-    }
-    hex_c, bg_c, glow_c = colores_nivel.get(nv, colores_nivel["verde"])
-
-    st.markdown(
-        f"""
-        <style>
-        @keyframes ppPulseAlerta {{
-            0%, 100% {{
-                box-shadow: 0 0 14px {glow_c}, 0 10px 26px rgba(0,0,0,0.55);
-                border-color: {hex_c};
-            }}
-            50% {{
-                box-shadow: 0 0 26px {glow_c}, 0 14px 32px rgba(0,0,0,0.65);
-                border-color: #ffffff;
-            }}
-        }}
-        .pp-toast-derecha {{
-            background: rgba(10, 15, 16, 0.98);
-            border: 2px solid {hex_c};
-            border-left: 7px solid {hex_c};
-            border-radius: 14px;
-            padding: 12px 14px;
-            margin-bottom: 10px;
-            animation: ppPulseAlerta 1.3s ease-in-out infinite;
-        }}
-        .pp-toast-badge {{
-            display: inline-block;
-            font-size: 0.72rem;
-            font-weight: 800;
-            text-transform: uppercase;
-            letter-spacing: 1px;
-            color: {hex_c};
-            background: {bg_c};
-            padding: 2px 8px;
-            border-radius: 999px;
-            margin-bottom: 6px;
-        }}
-        </style>
-        <div class="pp-toast-derecha">
-            <div class="pp-toast-badge">PERFECT POINT • {nv.upper()} • {aviso.get("hora", "")}</div>
-            <div style="font-weight:800; font-size:0.95rem; color:#ffffff;">{aviso.get("titulo", "")}</div>
-            <div style="font-size:0.84rem; color:#e2e8f0; margin-top:4px;">{aviso.get("cuerpo", "")}</div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    if aid:
-        b1, b2 = st.columns(2, gap="small")
-        with b1:
-            if st.button("✅ Resolver", key=f"toast_res_{aid}", use_container_width=True):
-                st.session_state.alerta_resolviendo_id = aid
-                st.session_state.alerta_postergando_id = None
-                st.rerun()
-        with b2:
-            if st.button("⏱️ Postergar", key=f"toast_pos_{aid}", use_container_width=True):
-                st.session_state.alerta_postergando_id = aid
-                st.session_state.alerta_resolviendo_id = None
-                st.rerun()
-
-
-def _render_controles_resolver_o_postergar(alerta, idx_sufijo):
+def _render_caja_resolucion_o_postergacion(alerta, idx_sufijo):
     aid = alerta.get("id")
     if not aid:
         return
 
     if st.session_state.get("alerta_resolviendo_id") == aid:
-        with st.form(key=f"form_res_{aid}_{idx_sufijo}"):
-            nota_txt = st.text_input("¿Cómo se resolvió?", placeholder="Ej. Ya le llamé a Juan")
-            c1, c2 = st.columns(2, gap="small")
-            with c1:
-                conf = st.form_submit_button("Confirmar", use_container_width=True)
-            with c2:
-                canc = st.form_submit_button("Cancelar", use_container_width=True)
-
-            if conf:
+        st.markdown(
+            """<div style="background:rgba(12,24,24,0.96); border:1px solid #10f5d2; border-radius:12px; padding:10px 12px; margin:6px 0;">""",
+            unsafe_allow_html=True,
+        )
+        nota_txt = st.text_input(
+            "¿Cómo se resolvió?",
+            placeholder="Ej. Ya le llamé a Juan",
+            key=f"inp_res_{aid}_{idx_sufijo}",
+        )
+        c1, c2 = st.columns(2, gap="small")
+        with c1:
+            if st.button("Confirmar", key=f"btn_conf_res_{aid}_{idx_sufijo}", use_container_width=True):
                 _resolver_alerta_por_id(aid, nota_resolucion=nota_txt)
                 st.rerun()
-            elif canc:
+        with c2:
+            if st.button("Cancelar", key=f"btn_canc_res_{aid}_{idx_sufijo}", use_container_width=True):
                 st.session_state.alerta_resolviendo_id = None
                 st.rerun()
+        st.markdown("</div>", unsafe_allow_html=True)
 
     if st.session_state.get("alerta_postergando_id") == aid:
         with st.container(border=True):
@@ -436,6 +389,119 @@ def _render_controles_resolver_o_postergar(alerta, idx_sufijo):
             with p3:
                 if st.button("Cancelar", key=f"btn_canc_pos_{aid}_{idx_sufijo}", use_container_width=True):
                     st.session_state.alerta_postergando_id = None
+                    st.rerun()
+
+
+def render_aviso_flotante_luminoso():
+    """Letrero luminoso flotante en pantalla para avisos/recordatorios y videollamadas."""
+    aviso = st.session_state.get("aviso_lateral_activo")
+    if not aviso:
+        return
+
+    aid = aviso.get("alerta_id")
+    nv = aviso.get("nivel", "verde")
+    es_videollamada = aviso.get("tipo_aviso") == "videollamada"
+    url_vid = aviso.get("url_videollamada", "")
+
+    colores_nivel = {
+        "verde": ("#22c55e", "rgba(34, 197, 94, 0.24)", "rgba(34, 197, 94, 0.9)"),
+        "amarillo": ("#eab308", "rgba(234, 179, 8, 0.24)", "rgba(234, 179, 8, 0.9)"),
+        "rojo": ("#ef4444", "rgba(239, 68, 68, 0.28)", "rgba(239, 68, 68, 0.95)"),
+    }
+    hex_c, bg_c, glow_c = colores_nivel.get(nv, colores_nivel["verde"])
+
+    st.markdown(
+        f"""
+        <style>
+        @keyframes ppFlotanteLuminoso {{
+            0%, 100% {{
+                transform: translateY(0px);
+                box-shadow: 0 0 18px {glow_c}, 0 0 36px {bg_c}, 0 14px 34px rgba(0,0,0,0.75);
+                border-color: {hex_c};
+            }}
+            50% {{
+                transform: translateY(-4px);
+                box-shadow: 0 0 30px {glow_c}, 0 0 54px {bg_c}, 0 18px 40px rgba(0,0,0,0.85);
+                border-color: #ffffff;
+            }}
+        }}
+        .pp-letrero-flotante {{
+            position: fixed;
+            top: 76px;
+            right: 22px;
+            width: 360px;
+            max-width: calc(100vw - 32px);
+            background: rgba(8, 13, 15, 0.96);
+            border: 2px solid {hex_c};
+            border-left: 8px solid {hex_c};
+            border-radius: 16px;
+            padding: 14px 16px;
+            z-index: 99999;
+            animation: ppFlotanteLuminoso 1.5s ease-in-out infinite;
+        }}
+        .pp-letrero-badge {{
+            display: inline-block;
+            font-size: 0.72rem;
+            font-weight: 900;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            color: {hex_c};
+            background: {bg_c};
+            padding: 2px 9px;
+            border-radius: 999px;
+            margin-bottom: 6px;
+        }}
+        </style>
+        <div class="pp-letrero-flotante">
+            <div class="pp-letrero-badge">PERFECT POINT • {"VIDEOLLAMADA" if es_videollamada else nv.upper()} • {aviso.get("hora", "")}</div>
+            <div style="font-weight:800; font-size:0.96rem; color:#ffffff;">{aviso.get("titulo", "")}</div>
+            <div style="font-size:0.84rem; color:#e2e8f0; margin-top:4px;">{aviso.get("cuerpo", "")}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    if es_videollamada:
+        puede_accionar = usuario_puede_accionar_videollamada()
+        c_unir, c_cerrar = st.columns(2, gap="small")
+        with c_unir:
+            if puede_accionar and url_vid:
+                st.link_button("🚀 Unirse", url_vid, use_container_width=True)
+            else:
+                st.button("🔒 Unirse", key=f"flot_vid_lock_{aid}", disabled=True, use_container_width=True)
+        with c_cerrar:
+            if st.button("✖ Ocultar", key=f"flot_vid_hide_{aid}", use_container_width=True):
+                st.session_state.aviso_lateral_activo = None
+                st.rerun()
+        return
+
+    if aid:
+        b1, b2 = st.columns(2, gap="small")
+        with b1:
+            if st.button("✅ Resolver", key=f"flot_res_{aid}", use_container_width=True):
+                st.session_state.alerta_resolviendo_id = aid
+                st.session_state.alerta_postergando_id = None
+                st.rerun()
+        with b2:
+            if st.button("⏱️ Postergar", key=f"flot_pos_{aid}", use_container_width=True):
+                st.session_state.alerta_postergando_id = aid
+                st.session_state.alerta_resolviendo_id = None
+                st.rerun()
+
+        if st.session_state.get("alerta_resolviendo_id") == aid:
+            nota_flot = st.text_input(
+                "¿Cómo se resolvió?",
+                placeholder="Ej. Ya le llamé a Juan",
+                key=f"flot_nota_{aid}",
+            )
+            fc1, fc2 = st.columns(2, gap="small")
+            with fc1:
+                if st.button("Confirmar", key=f"flot_conf_{aid}", use_container_width=True):
+                    _resolver_alerta_por_id(aid, nota_resolucion=nota_flot)
+                    st.rerun()
+            with fc2:
+                if st.button("Cancelar", key=f"flot_canc_{aid}", use_container_width=True):
+                    st.session_state.alerta_resolviendo_id = None
                     st.rerun()
 
 
@@ -490,7 +556,7 @@ def render_micro_alertas_en_pantalla():
         st.session_state.solicitar_permiso_ahora = True
         st.rerun()
 
-    render_aviso_flotante_lateral_derecho()
+    render_aviso_flotante_luminoso()
 
     with st.expander("➕ Programar / crear recordatorio", expanded=False):
         tipo_dest = st.radio(
@@ -557,6 +623,7 @@ def render_micro_alertas_en_pantalla():
                         "id": alerta_id_nuevo,
                         "nivel": nv,
                         "categoria": cat,
+                        "tipo_aviso": "alerta",
                         "titulo": tit.strip(),
                         "mensaje": msg.strip(),
                         "creado_por": autor_actual,
@@ -587,6 +654,7 @@ def render_micro_alertas_en_pantalla():
     else:
         for idx, a in enumerate(activas_visibles):
             nv = a.get("nivel", "verde")
+            es_vid = a.get("tipo_aviso") == "videollamada"
             dt_p = _parsear_dt_programada(a.get("programada_para", ""))
             prog_mostrar = _formatear_prog_para_mostrar(a)
             ya_llego_hora = bool(dt_p) and dt_p <= ahora_local
@@ -605,19 +673,27 @@ def render_micro_alertas_en_pantalla():
 </div>"""
             st.markdown(alerta_html, unsafe_allow_html=True)
 
-            b_res, b_pos = st.columns(2, gap="small")
-            with b_res:
-                if st.button("✅ Resolver", key=f"res_alerta_{a['id']}_{idx}", use_container_width=True):
-                    st.session_state.alerta_resolviendo_id = a["id"]
-                    st.session_state.alerta_postergando_id = None
-                    st.rerun()
-            with b_pos:
-                if st.button("⏱️ Postergar", key=f"pos_alerta_{a['id']}_{idx}", use_container_width=True):
-                    st.session_state.alerta_postergando_id = a["id"]
-                    st.session_state.alerta_resolviendo_id = None
-                    st.rerun()
+            if es_vid:
+                puede_unirse = usuario_puede_accionar_videollamada(usuario_actual)
+                url_v = a.get("url_videollamada", "")
+                if puede_unirse and url_v:
+                    st.link_button("🚀 Unirse", url_v, use_container_width=True)
+                else:
+                    st.button("🔒 Unirse (sin permiso)", key=f"unir_vid_{a['id']}_{idx}", disabled=True, use_container_width=True)
+            else:
+                b_res, b_pos = st.columns(2, gap="small")
+                with b_res:
+                    if st.button("✅ Resolver", key=f"res_alerta_{a['id']}_{idx}", use_container_width=True):
+                        st.session_state.alerta_resolviendo_id = a["id"]
+                        st.session_state.alerta_postergando_id = None
+                        st.rerun()
+                with b_pos:
+                    if st.button("⏱️ Postergar", key=f"pos_alerta_{a['id']}_{idx}", use_container_width=True):
+                        st.session_state.alerta_postergando_id = a["id"]
+                        st.session_state.alerta_resolviendo_id = None
+                        st.rerun()
 
-            _render_controles_resolver_o_postergar(a, idx)
+                _render_caja_resolucion_o_postergacion(a, idx)
 
     if archivadas:
         with st.expander(

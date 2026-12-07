@@ -61,6 +61,19 @@ def _obtener_correos_y_nombre_equipo(id_cuenta, super_admin_correo="contacto@poi
     return nombre_equipo, correos
 
 
+def usuario_puede_convocar_videollamada(usuario_actual=None):
+    usr = usuario_actual if usuario_actual is not None else (st.session_state.get("usuario_activo") or {})
+    if st.session_state.get("es_super_admin_plataforma"):
+        return True
+    rol = str(usr.get("rol", "")).strip().lower()
+    if rol in ("administrador", "admin", "superadministrador", "líder", "lider"):
+        return True
+    if "puede_videollamada" in usr:
+        return bool(usr.get("puede_videollamada"))
+    permisos = usr.get("permisos") or []
+    return "📹 videollamada" in permisos or "videollamada" in permisos
+
+
 def construir_url_videollamada_equipo(codigo_sala=None):
     codigo_raw = str(codigo_sala or st.session_state.get("codigo_sala_equipo", "PP-EQUIPO-INTERNO")).strip() or "PP-EQUIPO-INTERNO"
     sala_slug = "".join(ch if ch.isalnum() or ch in ("-", "_") else "-" for ch in codigo_raw)
@@ -79,12 +92,15 @@ def construir_url_videollamada_equipo(codigo_sala=None):
 
 
 def convocar_videollamada_equipo():
-    """Registra la convocatoria al equipo de la cuenta activa y activa el aviso central exclusivo."""
-    id_cuenta = st.session_state.get("id_cuenta_activa") or "default"
+    """Convoca al resto del equipo sin notificar al convocante y abre la sala al líder."""
     usuario_actual = st.session_state.get("usuario_activo") or {}
+    if not usuario_puede_convocar_videollamada(usuario_actual):
+        st.warning("No tienes permiso para convocar videollamadas en este equipo.")
+        return None
+
+    id_cuenta = st.session_state.get("id_cuenta_activa") or "default"
     autor = usuario_actual.get("nombre", "Integrante")
     ahora_loc = _hora_local_actual()
-
     sala_slug, room_url = construir_url_videollamada_equipo()
 
     todas_alertas = _cargar_json_seguro(ALERTAS_POR_CUENTA_FILE, {})
@@ -98,12 +114,15 @@ def convocar_videollamada_equipo():
         "id": alerta_id,
         "nivel": "amarillo",
         "categoria": "Aviso",
+        "tipo_aviso": "videollamada",
+        "url_videollamada": room_url,
+        "excluir_creador": True,
         "titulo": f"Se convoca a una videollamada • {sala_slug}",
         "mensaje": f"{autor} convocó al equipo a una videollamada.",
         "creado_por": autor,
         "destino_tipo": "equipo",
         "destino_persona": "",
-        "destino_etiqueta": "Para todo el equipo",
+        "destino_etiqueta": "Para el equipo",
         "fecha_creacion": f"{ahora_loc.strftime('%Y-%m-%d')} {_formato_12h(ahora_loc)}",
         "programada_para": ahora_loc.strftime("%Y-%m-%d %H:%M"),
         "programada_12h": f"{ahora_loc.strftime('%Y-%m-%d')} {_formato_12h(ahora_loc)}",
@@ -112,6 +131,8 @@ def convocar_videollamada_equipo():
     todas_alertas[id_cuenta]["activas"].insert(0, nueva_alerta)
     _guardar_json_seguro(ALERTAS_POR_CUENTA_FILE, todas_alertas)
 
+    # No mostramos el letrero luminoso de convocatoria al propio convocante; sí le habilitamos acceso a su sala.
+    st.session_state.aviso_lateral_activo = None
     st.session_state.aviso_videollamada_centro = {
         "sala": sala_slug,
         "url": room_url,
@@ -128,10 +149,13 @@ def render_aviso_centro_videollamada():
         c_txt, c_btn, c_x = st.columns([4.2, 1.8, 0.8], gap="small")
         with c_txt:
             st.markdown(
-                f"📹 **Se convoca a una videollamada** • **{info_vid.get('autor', '')}** convocó al equipo (`{info_vid.get('sala', '')}`)."
+                f"📹 **Sala de videollamada lista** • **{info_vid.get('autor', '')}** convocó al equipo (`{info_vid.get('sala', '')}`)."
             )
         with c_btn:
-            st.link_button("🚀 Unirme a la videollamada", info_vid.get("url", VIDEOLLAMADA_BASE_URL), use_container_width=True)
+            if usuario_puede_convocar_videollamada():
+                st.link_button("🚀 Unirse", info_vid.get("url", VIDEOLLAMADA_BASE_URL), use_container_width=True)
+            else:
+                st.button("🔒 Unirse", key="btn_unir_centro_lock", disabled=True, use_container_width=True)
         with c_x:
             if st.button("✖", key="btn_cerrar_aviso_vid_centro", use_container_width=True):
                 st.session_state.aviso_videollamada_centro = None
