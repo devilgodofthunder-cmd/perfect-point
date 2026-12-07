@@ -253,7 +253,7 @@ def autenticar_usuario_directo(correo_in, pass_in):
                 "ocultar_sensible": False,
                 "guia_vista": True,
             },
-            "super-admin-global",
+            "cta-super-admin-equipo",
             True,
         )
 

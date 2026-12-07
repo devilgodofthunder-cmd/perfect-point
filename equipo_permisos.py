@@ -53,7 +53,9 @@ def render_seccion_equipo_permisos(
     if es_super:
         opciones_cta = {f"{c.get('admin_nombre')} ({c.get('id_cuenta')})": c.get("id_cuenta") for c in cuentas}
         etiqueta_sel = st.selectbox("Selecciona cuenta / equipo a administrar:", list(opciones_cta.keys()))
-        cuenta = obtener_cuenta_fn(opciones_cta[etiqueta_sel])
+        cuenta_id_sel = opciones_cta[etiqueta_sel]
+        st.session_state.id_cuenta_activa = cuenta_id_sel
+        cuenta = obtener_cuenta_fn(cuenta_id_sel)
     else:
         cuenta = obtener_cuenta_fn(st.session_state.id_cuenta_activa)
 

@@ -41,9 +41,22 @@ def _formato_12h(dt_obj):
     return f"{hora12}:{dt_obj.minute:02d} {periodo}"
 
 
+def _clave_cuenta_vid(id_cuenta=None):
+    cta_id = id_cuenta or st.session_state.get("id_cuenta_activa")
+    if cta_id:
+        return cta_id
+    if st.session_state.get("es_super_admin_plataforma"):
+        return "cta-super-admin-equipo"
+    return "default"
+
+
 def _obtener_correos_y_nombre_equipo(id_cuenta, super_admin_correo="contacto@pointgridmx.com"):
     cuentas = _cargar_json_seguro(REGISTRO_COMPRADORES_FILE, [])
-    cuenta = next((c for c in cuentas if c.get("id_cuenta") == id_cuenta), None)
+    candidatos = [id_cuenta]
+    if id_cuenta in ("super-admin-global", "cta-super-admin-equipo"):
+        candidatos = ["cta-super-admin-equipo", "super-admin-global"]
+
+    cuenta = next((c for c in cuentas if c.get("id_cuenta") in candidatos), None)
     if not cuenta:
         return "Equipo", []
 
@@ -75,10 +88,13 @@ def usuario_puede_convocar_videollamada(usuario_actual=None):
 
 
 def construir_url_videollamada_equipo(codigo_sala=None):
-    codigo_raw = str(codigo_sala or st.session_state.get("codigo_sala_equipo", "PP-EQUIPO-INTERNO")).strip() or "PP-EQUIPO-INTERNO"
+    codigo_raw = (
+        str(codigo_sala or st.session_state.get("codigo_sala_equipo", "PP-EQUIPO-INTERNO")).strip()
+        or "PP-EQUIPO-INTERNO"
+    )
     sala_slug = "".join(ch if ch.isalnum() or ch in ("-", "_") else "-" for ch in codigo_raw)
-    id_cuenta = st.session_state.get("id_cuenta_activa") or "default"
-    nombre_equipo, correos_equipo = _obtener_correos_y_nombre_equipo(id_cuenta)
+    clave = _clave_cuenta_vid()
+    nombre_equipo, correos_equipo = _obtener_correos_y_nombre_equipo(clave)
     usuario_actual = st.session_state.get("usuario_activo") or {}
     participante = usuario_actual.get("nombre", "Integrante")
 
@@ -98,16 +114,18 @@ def convocar_videollamada_equipo():
         st.warning("No tienes permiso para convocar videollamadas en este equipo.")
         return None
 
-    id_cuenta = st.session_state.get("id_cuenta_activa") or "default"
+    clave = _clave_cuenta_vid()
     autor = usuario_actual.get("nombre", "Integrante")
     ahora_loc = _hora_local_actual()
     sala_slug, room_url = construir_url_videollamada_equipo()
 
     todas_alertas = _cargar_json_seguro(ALERTAS_POR_CUENTA_FILE, {})
-    if id_cuenta not in todas_alertas or not isinstance(todas_alertas[id_cuenta], dict):
-        todas_alertas[id_cuenta] = {"activas": [], "archivadas": []}
-    todas_alertas[id_cuenta].setdefault("activas", [])
-    todas_alertas[id_cuenta].setdefault("archivadas", [])
+    if not isinstance(todas_alertas, dict):
+        todas_alertas = {}
+    if clave not in todas_alertas or not isinstance(todas_alertas[clave], dict):
+        todas_alertas[clave] = {"activas": [], "archivadas": []}
+    todas_alertas[clave].setdefault("activas", [])
+    todas_alertas[clave].setdefault("archivadas", [])
 
     alerta_id = f"vid-{int(datetime.now().timestamp() * 1000)}"
     nueva_alerta = {
@@ -128,10 +146,9 @@ def convocar_videollamada_equipo():
         "programada_12h": f"{ahora_loc.strftime('%Y-%m-%d')} {_formato_12h(ahora_loc)}",
     }
 
-    todas_alertas[id_cuenta]["activas"].insert(0, nueva_alerta)
+    todas_alertas[clave]["activas"].insert(0, nueva_alerta)
     _guardar_json_seguro(ALERTAS_POR_CUENTA_FILE, todas_alertas)
 
-    # No mostramos el letrero luminoso de convocatoria al propio convocante; sí le habilitamos acceso a su sala.
     st.session_state.aviso_lateral_activo = None
     st.session_state.aviso_videollamada_centro = {
         "sala": sala_slug,

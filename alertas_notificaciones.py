@@ -44,7 +44,9 @@ def a_formato_12h(dt_obj):
 def _construir_dt_desde_12h(fecha_prog, hora_12, minuto_sel, periodo_ampm):
     h12 = int(hora_12) % 12
     hora24 = h12 + 12 if periodo_ampm == "PM" else h12
-    return datetime.combine(fecha_prog, datetime.min.time()).replace(hour=hora24, minute=int(minuto_sel), second=0)
+    return datetime.combine(fecha_prog, datetime.min.time()).replace(
+        hour=hora24, minute=int(minuto_sel), second=0
+    )
 
 
 def _formatear_prog_para_mostrar(alerta):
@@ -59,6 +61,8 @@ def _formatear_prog_para_mostrar(alerta):
 
 
 def _parsear_dt_programada(prog_str):
+    if not prog_str:
+        return None
     for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
         try:
             return datetime.strptime(prog_str, fmt)
@@ -67,9 +71,20 @@ def _parsear_dt_programada(prog_str):
     return None
 
 
-def obtener_alertas_cuenta(id_cuenta):
+def _clave_cuenta_efectiva(id_cuenta=None):
+    cta_id = id_cuenta or st.session_state.get("id_cuenta_activa")
+    if cta_id:
+        return cta_id
+    if st.session_state.get("es_super_admin_plataforma"):
+        return "cta-super-admin-equipo"
+    return "default"
+
+
+def obtener_alertas_cuenta(id_cuenta=None):
     todas = _cargar_json(ALERTAS_POR_CUENTA_FILE, {})
-    clave = id_cuenta or "default"
+    if not isinstance(todas, dict):
+        todas = {}
+    clave = _clave_cuenta_efectiva(id_cuenta)
     if clave not in todas or not isinstance(todas[clave], dict):
         todas[clave] = {"activas": [], "archivadas": []}
         _guardar_json(ALERTAS_POR_CUENTA_FILE, todas)
@@ -78,20 +93,38 @@ def obtener_alertas_cuenta(id_cuenta):
     return todas
 
 
-def _obtener_integrantes_cuenta(id_cuenta):
+def _obtener_integrantes_cuenta(id_cuenta=None):
+    clave = _clave_cuenta_efectiva(id_cuenta)
     nombres = []
-    usr_act = st.session_state.get("usuario_activo") or {}
-    if usr_act.get("nombre"):
-        nombres.append(usr_act["nombre"])
     cuentas = _cargar_json(REGISTRO_COMPRADORES_FILE, [])
-    cta = next((c for c in cuentas if c.get("id_cuenta") == id_cuenta), None)
+
+    # Buscar cuenta coincidente (incluyendo mapeo de super-admin-global -> cta-super-admin-equipo)
+    candidatos_ids = [clave]
+    if clave in ("super-admin-global", "cta-super-admin-equipo"):
+        candidatos_ids = ["cta-super-admin-equipo", "super-admin-global"]
+
+    cta = next((c for c in cuentas if c.get("id_cuenta") in candidatos_ids), None)
     if cta:
+        admin_nom = str(cta.get("admin_nombre", "")).strip()
+        if admin_nom and admin_nom not in nombres:
+            nombres.append(admin_nom)
         for u in cta.get("usuarios", []):
-            nom = u.get("nombre", "").strip()
+            nom = str(u.get("nombre", "")).strip()
             if nom and nom not in nombres:
                 nombres.append(nom)
+
+    # Si es cuenta del superadmin, asegurar que esté incluido Luis Gonzalez
+    if "cta-super-admin-equipo" in candidatos_ids and SUPER_ADMIN_USUARIO_DEFAULT not in nombres:
+        nombres.insert(0, SUPER_ADMIN_USUARIO_DEFAULT)
+
+    usr_act = st.session_state.get("usuario_activo") or {}
+    nom_act = str(usr_act.get("nombre", "")).strip()
+    if nom_act and nom_act not in nombres:
+        nombres.append(nom_act)
+
     if not nombres:
         nombres.append(SUPER_ADMIN_USUARIO_DEFAULT)
+
     return nombres
 
 
@@ -109,20 +142,22 @@ def usuario_puede_accionar_videollamada(usuario_actual=None):
 
 
 def alerta_visible_para_usuario(alerta, usuario_actual):
-    nombre_usr = (usuario_actual or {}).get("nombre", "").strip().lower()
+    nombre_usr = str((usuario_actual or {}).get("nombre", "")).strip().lower()
     creador = str(alerta.get("creado_por", "")).strip().lower()
     excluir_creador = bool(alerta.get("excluir_creador", False))
 
     if excluir_creador and nombre_usr and creador == nombre_usr:
         return False
 
-    destino_tipo = alerta.get("destino_tipo", "equipo")
-    if destino_tipo == "equipo":
+    destino_tipo = str(alerta.get("destino_tipo", "equipo")).strip().lower()
+    if destino_tipo in ("equipo", "todos", "para todo el equipo"):
         return True
 
     destino_persona = str(alerta.get("destino_persona", "")).strip().lower()
-    if destino_tipo in ("mi", "persona"):
-        return nombre_usr == destino_persona or (not excluir_creador and nombre_usr == creador)
+    if destino_tipo in ("mi", "persona", "especifico", "específico"):
+        return (bool(nombre_usr) and nombre_usr == destino_persona) or (
+            not excluir_creador and bool(nombre_usr) and nombre_usr == creador
+        )
     return True
 
 
@@ -269,10 +304,10 @@ def _sincronizar_motor_notificaciones_en_parent(activas_visibles, solicitar_perm
 
 
 def _resolver_alerta_por_id(alerta_id, nota_resolucion=""):
-    id_cuenta = st.session_state.get("id_cuenta_activa") or "default"
-    todas_alertas = obtener_alertas_cuenta(id_cuenta)
-    activas = todas_alertas[id_cuenta]["activas"]
-    archivadas = todas_alertas[id_cuenta]["archivadas"]
+    clave = _clave_cuenta_efectiva()
+    todas_alertas = obtener_alertas_cuenta(clave)
+    activas = todas_alertas[clave]["activas"]
+    archivadas = todas_alertas[clave]["archivadas"]
     autor_actual = (st.session_state.get("usuario_activo") or {}).get("nombre", "Usuario")
     ahora_loc = obtener_hora_local_actual()
 
@@ -283,8 +318,8 @@ def _resolver_alerta_por_id(alerta_id, nota_resolucion=""):
             resuelta["acuse_fecha"] = f"{ahora_loc.strftime('%Y-%m-%d')} {a_formato_12h(ahora_loc)}"
             resuelta["nota_resolucion"] = (nota_resolucion or "").strip() or "Resuelto"
             archivadas.insert(0, resuelta)
-            todas_alertas[id_cuenta]["activas"] = activas
-            todas_alertas[id_cuenta]["archivadas"] = archivadas
+            todas_alertas[clave]["activas"] = activas
+            todas_alertas[clave]["archivadas"] = archivadas
             _guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
             break
 
@@ -295,9 +330,9 @@ def _resolver_alerta_por_id(alerta_id, nota_resolucion=""):
 
 
 def _postergar_alerta_por_id(alerta_id, minutos=30):
-    id_cuenta = st.session_state.get("id_cuenta_activa") or "default"
-    todas_alertas = obtener_alertas_cuenta(id_cuenta)
-    activas = todas_alertas[id_cuenta]["activas"]
+    clave = _clave_cuenta_efectiva()
+    todas_alertas = obtener_alertas_cuenta(clave)
+    activas = todas_alertas[clave]["activas"]
     dt_nueva = obtener_hora_local_actual() + timedelta(minutes=minutos)
     nueva_hora_24 = dt_nueva.strftime("%Y-%m-%d %H:%M")
     nueva_hora_12 = f"{dt_nueva.strftime('%Y-%m-%d')} {a_formato_12h(dt_nueva)}"
@@ -311,7 +346,7 @@ def _postergar_alerta_por_id(alerta_id, minutos=30):
             ]
             break
 
-    todas_alertas[id_cuenta]["activas"] = activas
+    todas_alertas[clave]["activas"] = activas
     _guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
     st.session_state.alerta_postergando_id = None
     if isinstance(st.session_state.get("aviso_lateral_activo"), dict) and st.session_state["aviso_lateral_activo"].get("alerta_id") == alerta_id:
@@ -390,7 +425,7 @@ def _render_caja_resolucion_o_postergacion(alerta, idx_sufijo):
 
 
 def render_aviso_flotante_luminoso():
-    """Letrero luminoso flotante en esquina inferior derecha con acciones de Resolver y Postergar o Unirse."""
+    """Aviso flotante luminoso (verde, amarillo o rojo) sin recortes y siempre con Resolver y Postergar."""
     aviso = st.session_state.get("aviso_lateral_activo")
     if not aviso:
         return
@@ -401,137 +436,126 @@ def render_aviso_flotante_luminoso():
     url_vid = aviso.get("url_videollamada", "")
 
     colores_nivel = {
-        "verde": ("#22c55e", "rgba(34, 197, 94, 0.24)", "rgba(34, 197, 94, 0.9)"),
-        "amarillo": ("#eab308", "rgba(234, 179, 8, 0.24)", "rgba(234, 179, 8, 0.9)"),
-        "rojo": ("#ef4444", "rgba(239, 68, 68, 0.28)", "rgba(239, 68, 68, 0.95)"),
+        "verde": ("#22c55e", "rgba(34, 197, 94, 0.24)", "rgba(34, 197, 94, 0.85)"),
+        "amarillo": ("#eab308", "rgba(234, 179, 8, 0.24)", "rgba(234, 179, 8, 0.85)"),
+        "rojo": ("#ef4444", "rgba(239, 68, 68, 0.28)", "rgba(239, 68, 68, 0.9)"),
     }
     hex_c, bg_c, glow_c = colores_nivel.get(nv, colores_nivel["verde"])
 
+    # Tarjeta limpia dentro del panel (nunca fija recortada fuera de pantalla)
     st.markdown(
         f"""
         <style>
         @keyframes ppFlotanteLuminoso {{
             0%, 100% {{
-                transform: translateY(0px);
-                box-shadow: 0 0 18px {glow_c}, 0 0 36px {bg_c}, 0 14px 34px rgba(0,0,0,0.75);
+                box-shadow: 0 0 14px {glow_c}, 0 0 26px {bg_c};
                 border-color: {hex_c};
             }}
             50% {{
-                transform: translateY(-3px);
-                box-shadow: 0 0 28px {glow_c}, 0 0 52px {bg_c}, 0 18px 40px rgba(0,0,0,0.85);
+                box-shadow: 0 0 22px {glow_c}, 0 0 38px {bg_c};
                 border-color: #ffffff;
             }}
         }}
-        .pp-letrero-flotante-header {{
-            position: fixed;
-            bottom: 118px;
-            right: 20px;
-            width: 365px;
-            max-width: calc(100vw - 32px);
+        .pp-aviso-flotante-box {{
             background: rgba(8, 13, 15, 0.98);
             border: 2px solid {hex_c};
-            border-bottom: none;
-            border-left: 8px solid {hex_c};
-            border-radius: 16px 16px 0 0;
-            padding: 12px 15px 8px 15px;
-            z-index: 99998;
-            animation: ppFlotanteLuminoso 1.5s ease-in-out infinite;
+            border-left: 7px solid {hex_c};
+            border-radius: 14px;
+            padding: 12px 14px;
+            margin: 8px 0 10px 0;
+            animation: ppFlotanteLuminoso 1.6s ease-in-out infinite;
         }}
         .pp-letrero-badge {{
             display: inline-block;
-            font-size: 0.72rem;
+            font-size: 0.7rem;
             font-weight: 900;
             text-transform: uppercase;
-            letter-spacing: 1px;
+            letter-spacing: 0.8px;
             color: {hex_c};
             background: {bg_c};
-            padding: 2px 9px;
+            padding: 2px 8px;
             border-radius: 999px;
             margin-bottom: 5px;
         }}
         </style>
-        <div class="pp-letrero-flotante-header">
+        <div class="pp-aviso-flotante-box">
             <div class="pp-letrero-badge">PERFECT POINT • {"VIDEOLLAMADA" if es_videollamada else nv.upper()} • {aviso.get("hora", "")}</div>
-            <div style="font-weight:800; font-size:0.95rem; color:#ffffff;">{aviso.get("titulo", "")}</div>
-            <div style="font-size:0.83rem; color:#e2e8f0; margin-top:4px;">{aviso.get("cuerpo", "")}</div>
+            <div style="font-weight:800; font-size:0.92rem; color:#ffffff; word-wrap:break-word;">{aviso.get("titulo", "")}</div>
+            <div style="font-size:0.81rem; color:#e2e8f0; margin-top:4px; word-wrap:break-word;">{aviso.get("cuerpo", "")}</div>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
-    with st.container(border=True):
-        st.caption("Acciones del aviso en pantalla:")
-        if es_videollamada:
-            puede_accionar = usuario_puede_accionar_videollamada()
-            c_unir, c_cerrar = st.columns(2, gap="small")
-            with c_unir:
-                if puede_accionar and url_vid:
-                    st.link_button("🚀 Unirse", url_vid, use_container_width=True)
-                else:
-                    st.button("🔒 Unirse", key=f"flot_vid_lock_{aid}", disabled=True, use_container_width=True)
-            with c_cerrar:
-                if st.button("✖ Ocultar", key=f"flot_vid_hide_{aid}", use_container_width=True):
-                    st.session_state.aviso_lateral_activo = None
-                    st.rerun()
-            return
+    if es_videollamada and url_vid:
+        puede_accionar = usuario_puede_accionar_videollamada()
+        if puede_accionar:
+            st.link_button("🚀 Unirse a videollamada", url_vid, use_container_width=True)
+        else:
+            st.button("🔒 Unirse a videollamada", key=f"flot_vid_lock_{aid}", disabled=True, use_container_width=True)
 
-        if aid:
-            b1, b2 = st.columns(2, gap="small")
-            with b1:
-                if st.button("✅ Resolver", key=f"flot_res_{aid}", use_container_width=True):
-                    st.session_state.alerta_resolviendo_id = aid
-                    st.session_state.alerta_postergando_id = None
+    # Todos los avisos flotantes (verdes, amarillos, rojos y videollamadas) incluyen Resolver y Postergar
+    if aid:
+        b1, b2 = st.columns(2, gap="small")
+        with b1:
+            if st.button("✅ Resolver", key=f"flot_res_{aid}", use_container_width=True):
+                st.session_state.alerta_resolviendo_id = aid
+                st.session_state.alerta_postergando_id = None
+                st.rerun()
+        with b2:
+            if st.button("⏱️ Postergar", key=f"flot_pos_{aid}", use_container_width=True):
+                st.session_state.alerta_postergando_id = aid
+                st.session_state.alerta_resolviendo_id = None
+                st.rerun()
+
+        if st.session_state.get("alerta_resolviendo_id") == aid:
+            nota_flot = st.text_input(
+                "¿Cómo se resolvió?",
+                placeholder="Ej. Ya le llamé a Juan",
+                key=f"flot_nota_{aid}",
+            )
+            fc1, fc2 = st.columns(2, gap="small")
+            with fc1:
+                if st.button("Confirmar", key=f"flot_conf_{aid}", use_container_width=True):
+                    _resolver_alerta_por_id(aid, nota_resolucion=nota_flot)
                     st.rerun()
-            with b2:
-                if st.button("⏱️ Postergar", key=f"flot_pos_{aid}", use_container_width=True):
-                    st.session_state.alerta_postergando_id = aid
+            with fc2:
+                if st.button("Cancelar", key=f"flot_canc_{aid}", use_container_width=True):
                     st.session_state.alerta_resolviendo_id = None
                     st.rerun()
 
-            if st.session_state.get("alerta_resolviendo_id") == aid:
-                nota_flot = st.text_input(
-                    "¿Cómo se resolvió?",
-                    placeholder="Ej. Ya le llamé a Juan",
-                    key=f"flot_nota_{aid}",
-                )
-                fc1, fc2 = st.columns(2, gap="small")
-                with fc1:
-                    if st.button("Confirmar", key=f"flot_conf_{aid}", use_container_width=True):
-                        _resolver_alerta_por_id(aid, nota_resolucion=nota_flot)
-                        st.rerun()
-                with fc2:
-                    if st.button("Cancelar", key=f"flot_canc_{aid}", use_container_width=True):
-                        st.session_state.alerta_resolviendo_id = None
-                        st.rerun()
-
-            if st.session_state.get("alerta_postergando_id") == aid:
-                st.markdown(
-                    """<div class="pp-monito-dialog">
+        if st.session_state.get("alerta_postergando_id") == aid:
+            st.markdown(
+                """<div class="pp-monito-dialog">
 <div class="pp-monito-avatar">🤖</div>
 <div class="pp-monito-bubble">Ya no postergues¡¡ Debes avanzar</div>
 </div>""",
-                    unsafe_allow_html=True,
-                )
-                fp1, fp2, fp3 = st.columns(3, gap="small")
-                with fp1:
-                    if st.button("+30 min", key=f"flot_pos30_{aid}", use_container_width=True):
-                        _postergar_alerta_por_id(aid, minutos=30)
-                        st.rerun()
-                with fp2:
-                    if st.button("+1 hora", key=f"flot_pos60_{aid}", use_container_width=True):
-                        _postergar_alerta_por_id(aid, minutos=60)
-                        st.rerun()
-                with fp3:
-                    if st.button("Cancelar", key=f"flot_canc_pos_{aid}", use_container_width=True):
-                        st.session_state.alerta_postergando_id = None
-                        st.rerun()
+                unsafe_allow_html=True,
+            )
+            fp1, fp2, fp3 = st.columns(3, gap="small")
+            with fp1:
+                if st.button("+30 min", key=f"flot_pos30_{aid}", use_container_width=True):
+                    _postergar_alerta_por_id(aid, minutos=30)
+                    st.rerun()
+            with fp2:
+                if st.button("+1 hora", key=f"flot_pos60_{aid}", use_container_width=True):
+                    _postergar_alerta_por_id(aid, minutos=60)
+                    st.rerun()
+            with fp3:
+                if st.button("Cancelar", key=f"flot_canc_pos_{aid}", use_container_width=True):
+                    st.session_state.alerta_postergando_id = None
+                    st.rerun()
+    else:
+        if st.button("✖ Ocultar aviso", key="flot_hide_sin_id", use_container_width=True):
+            st.session_state.aviso_lateral_activo = None
+            st.rerun()
 
 
 @st.fragment(run_every="10s")
 def vigilante_tiempo_real_alertas():
-    id_cuenta = st.session_state.get("id_cuenta_activa") or "default"
-    todas_alertas = obtener_alertas_cuenta(id_cuenta)
-    activas_todas = todas_alertas[id_cuenta]["activas"]
+    clave = _clave_cuenta_efectiva()
+    todas_alertas = obtener_alertas_cuenta(clave)
+    activas_todas = todas_alertas[clave]["activas"]
     usuario_actual = st.session_state.get("usuario_activo") or {}
     activas_visibles = [a for a in activas_todas if alerta_visible_para_usuario(a, usuario_actual)]
 
@@ -553,14 +577,14 @@ def vigilante_tiempo_real_alertas():
 
 
 def render_micro_alertas_en_pantalla():
-    id_cuenta = st.session_state.get("id_cuenta_activa") or "default"
-    todas_alertas = obtener_alertas_cuenta(id_cuenta)
-    datos_alerta = todas_alertas[id_cuenta]
+    clave = _clave_cuenta_efectiva()
+    todas_alertas = obtener_alertas_cuenta(clave)
+    datos_alerta = todas_alertas[clave]
     activas_todas = datos_alerta["activas"]
     archivadas = datos_alerta["archivadas"]
     usuario_actual = st.session_state.get("usuario_activo") or {}
     autor_actual = usuario_actual.get("nombre", "Usuario")
-    integrantes = _obtener_integrantes_cuenta(id_cuenta)
+    integrantes = _obtener_integrantes_cuenta(clave)
     ahora_local = obtener_hora_local_actual()
 
     perm_raw = st.session_state.get("estado_permiso_notif", "default")
@@ -657,12 +681,12 @@ def render_micro_alertas_en_pantalla():
                         "programada_12h": prog_dt_12,
                     }
                     activas_todas.insert(0, nueva_alerta)
-                    todas_alertas[id_cuenta]["activas"] = activas_todas
+                    todas_alertas[clave]["activas"] = activas_todas
                     _guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
                     st.rerun()
 
     if st.button("🗑️ Borrar todo el historial", key="btn_borrar_todo_historial", use_container_width=True):
-        todas_alertas[id_cuenta] = {"activas": [], "archivadas": []}
+        todas_alertas[clave] = {"activas": [], "archivadas": []}
         st.session_state.aviso_lateral_activo = None
         st.session_state.alerta_resolviendo_id = None
         st.session_state.alerta_postergando_id = None
@@ -702,20 +726,20 @@ def render_micro_alertas_en_pantalla():
                     st.link_button("🚀 Unirse", url_v, use_container_width=True)
                 else:
                     st.button("🔒 Unirse (sin permiso)", key=f"unir_vid_{a['id']}_{idx}", disabled=True, use_container_width=True)
-            else:
-                b_res, b_pos = st.columns(2, gap="small")
-                with b_res:
-                    if st.button("✅ Resolver", key=f"res_alerta_{a['id']}_{idx}", use_container_width=True):
-                        st.session_state.alerta_resolviendo_id = a["id"]
-                        st.session_state.alerta_postergando_id = None
-                        st.rerun()
-                with b_pos:
-                    if st.button("⏱️ Postergar", key=f"pos_alerta_{a['id']}_{idx}", use_container_width=True):
-                        st.session_state.alerta_postergando_id = a["id"]
-                        st.session_state.alerta_resolviendo_id = None
-                        st.rerun()
 
-                _render_caja_resolucion_o_postergacion(a, idx)
+            b_res, b_pos = st.columns(2, gap="small")
+            with b_res:
+                if st.button("✅ Resolver", key=f"res_alerta_{a['id']}_{idx}", use_container_width=True):
+                    st.session_state.alerta_resolviendo_id = a["id"]
+                    st.session_state.alerta_postergando_id = None
+                    st.rerun()
+            with b_pos:
+                if st.button("⏱️ Postergar", key=f"pos_alerta_{a['id']}_{idx}", use_container_width=True):
+                    st.session_state.alerta_postergando_id = a["id"]
+                    st.session_state.alerta_resolviendo_id = None
+                    st.rerun()
+
+            _render_caja_resolucion_o_postergacion(a, idx)
 
     if archivadas:
         with st.expander(
@@ -729,7 +753,7 @@ def render_micro_alertas_en_pantalla():
                 )
                 if st.button("Eliminar del archivo", key=f"del_arch_{ar['id']}_{idx_ar}"):
                     archivadas.pop(idx_ar)
-                    todas_alertas[id_cuenta]["archivadas"] = archivadas
+                    todas_alertas[clave]["archivadas"] = archivadas
                     _guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
                     st.session_state.archivadas_expandida = True
                     st.rerun()
