@@ -844,7 +844,7 @@ def _render_editor_checklist_y_presupuesto(db, ev_actual, prefijo_key="int"):
     id_ev = ev_actual["id"]
     checklist = ev_actual.setdefault("checklist", [])
 
-    st.markdown("#### 💰 Checklist y Presupuesto Desglosado del Evento")
+    st.markdown("#### 💰 Checklist y Presupuesto")
     st.caption("Agrega conceptos con su costo y nota (ej. *Hay en stock*). Edita precios, responsables o estatus y el presupuesto total se suma automáticamente abajo.")
 
     with st.container(border=True):
@@ -1084,7 +1084,7 @@ def render():
     marca_activa = db["marca_activa"]
     todas_las_marcas = list(db["marcas"].keys())
 
-    st.subheader(f"🎪 Gestión y Requerimientos de Eventos — {marca_activa}")
+    st.subheader(f"🎪 Requerimientos — {marca_activa}")
 
     if "eventos" not in db:
         db["eventos"] = []
@@ -1347,7 +1347,7 @@ def render():
         st.info(f"No hay eventos guardados aún para **{marca_activa}**. Usa **➕ Nuevo evento** o sube una plantilla Excel arriba.")
         return
 
-    st.markdown("### 📌 Seguimiento y Actualización de Eventos")
+    st.markdown("### 📌 Seguimiento de Eventos")
 
     opciones_ev = {
         f"{ev['nombre']} — {_formatear_rango_fechas(ev['fecha_inicio'], ev['fecha_fin'])} [{ev['etapa']}]": ev["id"]
@@ -1445,5 +1445,5 @@ def render():
     _render_editor_checklist_y_presupuesto(db, ev_actual, prefijo_key="int")
 
     st.markdown("---")
-    with st.expander("👁️ Vista Previa del Requerimiento (Formato Brief Ejecutivo)", expanded=True):
+    with st.expander("👁️ Vista Previa - Brief Ejecutivo", expanded=True):
         st.components.v1.html(html_brief, height=840, scrolling=True)
