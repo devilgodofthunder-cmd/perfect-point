@@ -31,6 +31,35 @@ ORDEN_MESES_ANIO = [
     "JULIO", "AGOSTO", "SEPTIEMBRE", "OCTUBRE", "NOVIEMBRE", "DICIEMBRE",
 ]
 
+# Esquema canónico interno + sinónimos para cualquier Excel/CSV/Sheet desordenado
+ESQUEMA_ESTANDAR = {
+    "FECHA": ["fecha", "date", "dia", "day", "inicio del informe", "date start", "datestart", "mes"],
+    "CAMPANA": ["campana", "campaign", "campaign name", "nombre de la campana", "nombre campana"],
+    "CONJUNTO": ["conjunto", "ad set", "adset", "nombre del conjunto", "grupo de anuncios"],
+    "ANUNCIO": ["anuncio", "ad", "ad name", "nombre del anuncio", "creativo", "contenido", "publicacion"],
+    "GASTO": ["gasto", "importe gastado", "spend", "inversion", "costo", "amount spent", "presupuesto gastado"],
+    "IMPRESIONES": ["impresiones", "impressions", "imp"],
+    "ALCANCE": ["alcance", "reach", "personas alcanzadas"],
+    "RESULTADOS": ["resultados", "results", "leads", "mensajes", "whatsapp", "conversiones", "interacciones"],
+    "CITAS": ["citas", "citas asistidas", "asistidos", "agendados", "citas agendadas"],
+    "VENTAS": ["ventas", "ventas concretadas", "vendidos", "cierres", "ventas cerradas"],
+    "ASESOR": ["asesor", "vendedor", "ejecutivo", "closer", "agente"],
+}
+
+ETIQUETAS_CAMPOS_STD = {
+    "FECHA": "📅 Fecha o Mes",
+    "CAMPANA": "📣 Campaña",
+    "CONJUNTO": "📂 Conjunto de Anuncios",
+    "ANUNCIO": "🖼️ Anuncio / Contenido",
+    "GASTO": "💸 Gasto / Inversión ($)",
+    "IMPRESIONES": "👁️ Impresiones",
+    "ALCANCE": "🌐 Alcance",
+    "RESULTADOS": "💬 Resultados / Leads",
+    "CITAS": "🤝 Citas Asistidas (Opcional)",
+    "VENTAS": "🏆 Ventas Concretadas (Opcional)",
+    "ASESOR": "👤 Asesor / Vendedor (Opcional)",
+}
+
 
 def _obtener_api_key(db):
     key_env = os.getenv("GEMINI_API_KEY", "").strip()
@@ -90,15 +119,158 @@ def _limpiar_numero(valor):
         return 0.0
 
 
+def _normalizar_fecha_a_iso(val_fecha, fallback_iso):
+    if val_fecha is None or pd.isna(val_fecha):
+        return fallback_iso
+    s = str(val_fecha).strip()
+    if not s:
+        return fallback_iso
+    if re.match(r"^\d{4}-\d{2}-\d{2}", s):
+        return s[:10]
+    if re.match(r"^\d{4}-\d{2}$", s):
+        return f"{s}-01"
+    s_up = s.upper()
+    m_anio = re.search(r"(20\d{2})", s_up)
+    anio = m_anio.group(1) if m_anio else fallback_iso[:4]
+    for idx, m_nom in enumerate(ORDEN_MESES_ANIO, 1):
+        if m_nom in s_up:
+            return f"{anio}-{idx:02d}-01"
+    try:
+        dt_parsed = pd.to_datetime(s, dayfirst=True, errors="coerce")
+        if pd.notna(dt_parsed):
+            return dt_parsed.strftime("%Y-%m-%d")
+    except Exception:
+        pass
+    return fallback_iso
+
+
+# =============================================================================
+# ESTANDARIZADOR UNIVERSAL DE EXCEL / CSV / SHEETS DESORDENADOS
+# =============================================================================
+def _generar_plantilla_excel_bytes():
+    df_ejemplo = pd.DataFrame([
+        {
+            "Fecha": date.today().strftime("%Y-%m-%d"),
+            "Campana": "Campana Mensajes WhatsApp",
+            "Conjunto": "Segmento Local",
+            "Anuncio": "Video Promocional 1",
+            "Gasto": 1500.00,
+            "Impresiones": 28500,
+            "Alcance": 19200,
+            "Resultados": 64,
+            "Citas": 18,
+            "Ventas": 6,
+            "Asesor": "Asesor 1",
+        },
+        {
+            "Fecha": date.today().strftime("%Y-%m-%d"),
+            "Campana": "Campana Mensajes WhatsApp",
+            "Conjunto": "Segmento Intereses",
+            "Anuncio": "Carrusel Oferta",
+            "Gasto": 1100.00,
+            "Impresiones": 21000,
+            "Alcance": 14800,
+            "Resultados": 45,
+            "Citas": 12,
+            "Ventas": 4,
+            "Asesor": "Asesor 2",
+        },
+    ])
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+        df_ejemplo.to_excel(writer, index=False, sheet_name="Resultados")
+    return buf.getvalue()
+
+
+def _detectar_mapeo_columnas(df_crudo, mapeo_guardado=None):
+    mapeo_auto = {}
+    cols_excel = [str(c) for c in df_crudo.columns]
+    mapeo_guardado = mapeo_guardado or {}
+
+    for col_std, sinonimos in ESQUEMA_ESTANDAR.items():
+        # 1. Priorizar mapeo previamente guardado para esta marca si la columna existe
+        col_prev = mapeo_guardado.get(col_std)
+        if col_prev and col_prev in cols_excel:
+            mapeo_auto[col_std] = col_prev
+            continue
+
+        # 2. Detección automática por sinónimos
+        encontrada = "(Ninguna)"
+        for col_real in cols_excel:
+            col_norm = re.sub(r"[^a-z0-9 ]", " ", str(col_real).lower()).strip()
+            col_norm = re.sub(r"\s+", " ", col_norm)
+            if col_norm in sinonimos or any(s == col_norm or f" {s} " in f" {col_norm} " for s in sinonimos):
+                encontrada = col_real
+                break
+        mapeo_auto[col_std] = encontrada
+    return mapeo_auto
+
+
+def _estandarizar_dataframe_a_registros(df_crudo, mapeo_usuario, fallback_fecha, fuente_lbl="Excel / CSV"):
+    registros = []
+    asesores_agregados = {}
+
+    for idx, row in df_crudo.iterrows():
+        def _get(campo):
+            c_orig = mapeo_usuario.get(campo)
+            if c_orig and c_orig != "(Ninguna)" and c_orig in df_crudo.columns:
+                return row[c_orig]
+            return None
+
+        fecha_iso = _normalizar_fecha_a_iso(_get("FECHA"), fallback_fecha)
+        mes_iso = fecha_iso[:7]
+        campana = str(_get("CAMPANA") or "Campaña Importada").strip()
+        conjunto = str(_get("CONJUNTO") or "General").strip()
+        anuncio = str(_get("ANUNCIO") or f"Registro #{idx + 1}").strip()
+        gasto = _limpiar_numero(_get("GASTO"))
+        imp = int(_limpiar_numero(_get("IMPRESIONES")))
+        alc = int(_limpiar_numero(_get("ALCANCE")))
+        res = int(_limpiar_numero(_get("RESULTADOS")))
+        citas = int(_limpiar_numero(_get("CITAS")))
+        ventas = int(_limpiar_numero(_get("VENTAS")))
+        asesor = str(_get("ASESOR") or "").strip()
+
+        # Ignorar filas completamente vacías o de totales
+        if gasto == 0 and imp == 0 and alc == 0 and res == 0 and citas == 0 and ventas == 0:
+            continue
+        if any(w in anuncio.lower() or w in campana.lower() for w in ["total general", "totales"]):
+            continue
+
+        es_wa = "whatsapp" in f"{campana} {conjunto} {anuncio}".lower() or "mensaje" in f"{campana} {conjunto} {anuncio}".lower()
+
+        registros.append({
+            "RED": fuente_lbl,
+            "TIPO": "Pauta (Ads)" if gasto > 0 else "Importado",
+            "FECHA": fecha_iso,
+            "MES": mes_iso,
+            "CAMPANA": campana,
+            "CONJUNTO": conjunto,
+            "ANUNCIO": anuncio,
+            "GASTO": round(gasto, 2),
+            "IMPRESIONES": imp,
+            "ALCANCE": alc,
+            "RESULTADOS": res,
+            "CPR": round(gasto / res, 2) if res > 0 else 0.0,
+            "ES_WA": es_wa,
+            "CITAS_ROW": citas,
+            "VENTAS_ROW": ventas,
+        })
+
+        if asesor:
+            et_m = _mes_key_a_etiqueta(mes_iso)
+            asesores_agregados.setdefault(et_m, {})
+            if asesor not in asesores_agregados[et_m]:
+                asesores_agregados[et_m][asesor] = {"asist": 0, "vend": 0}
+            asesores_agregados[et_m][asesor]["asist"] += citas
+            asesores_agregados[et_m][asesor]["vend"] += ventas
+
+    return registros, asesores_agregados
+
+
 # =============================================================================
 # LECTURA AUTOMÁTICA DE CREDENCIALES DEL MÓDULO 3 (SIN REPETIR TOKENS)
 # =============================================================================
 def _leer_integraciones_modulo3(db, marca_activa):
-    """
-    Lee directamente lo que el usuario ya guardó en el Módulo 3
-    (Facebook Page ID, Instagram Business ID, Meta Graph Access Token,
-    TikTok, YouTube y Google Ads).
-    """
     data = {
         "fb_page_id": "",
         "ig_business_id": "",
@@ -109,7 +281,6 @@ def _leer_integraciones_modulo3(db, marca_activa):
         "google_ads_id": "",
     }
 
-    # Buscar en todas las estructuras posibles donde Módulo 3 guarda la marca
     marca_obj = db.get("marcas", {}).get(marca_activa, {}) if isinstance(db.get("marcas"), dict) else {}
     candidatos = [
         db.get("integraciones_redes", {}).get(marca_activa, {}),
@@ -122,7 +293,6 @@ def _leer_integraciones_modulo3(db, marca_activa):
         marca_obj if isinstance(marca_obj, dict) else {},
     ]
 
-    # También revisar si en st.session_state hay inputs vivos del Módulo 3
     for ss_k, ss_v in st.session_state.items():
         if not isinstance(ss_v, str) or not ss_v.strip():
             continue
@@ -165,10 +335,6 @@ def _leer_integraciones_modulo3(db, marca_activa):
 
 @st.cache_data(ttl=600, show_spinner=False)
 def _autodetectar_cuentas_publicitarias_meta(meta_token):
-    """
-    Usa el mismo Meta Graph Access Token del Módulo 3 para descubrir
-    automáticamente las cuentas publicitarias (act_...) vinculadas.
-    """
     if not meta_token:
         return []
     try:
@@ -274,15 +440,10 @@ def _descargar_insights_meta_ads(ad_account_id, access_token, since_str, until_s
 
 
 def _descargar_insights_organicos_fb_ig(fb_page_id, ig_business_id, access_token, since_str, until_str):
-    """
-    Si el cliente tiene Page ID / IG Business ID en Módulo 3, extrae también
-    el rendimiento de publicaciones orgánicas en Facebook e Instagram.
-    """
     registros = []
     if not access_token:
         return registros
 
-    # 1. Posts orgánicos de Facebook Page
     if fb_page_id:
         try:
             url_fb = f"https://graph.facebook.com/v21.0/{fb_page_id}/posts"
@@ -319,7 +480,6 @@ def _descargar_insights_organicos_fb_ig(fb_page_id, ig_business_id, access_token
         except Exception:
             pass
 
-    # 2. Media orgánica de Instagram Business
     if ig_business_id:
         try:
             url_ig = f"https://graph.facebook.com/v21.0/{ig_business_id}/media"
@@ -409,7 +569,7 @@ def _calcular_salud_inversion(embudo, costos, marca_nombre=""):
         return 88, "🟢 Tráfico Orgánico Activo", f"Generaste {int(leads):,} interacciones/resultados orgánicos sin gasto publicitario directo.", bench
 
     if inversion <= 0 and leads <= 0:
-        return 0, "Sin datos en este periodo", "Descarga métricas o captura el embudo del mes para evaluar el rendimiento.", bench
+        return 0, "Sin datos en este periodo", "Descarga métricas, sube un Excel o captura el embudo del mes.", bench
 
     tiene_embudo_comercial = citas > 0 or ventas > 0
     if tiene_embudo_comercial:
@@ -477,7 +637,7 @@ def _calcular_salud_inversion(embudo, costos, marca_nombre=""):
 
 
 # =============================================================================
-# PARSERS OPCIONALES DE GOOGLE SHEETS (SIN MARCAS NI ENLACES QUEMADOS)
+# PARSERS OPCIONALES DE GOOGLE SHEETS
 # =============================================================================
 def _extraer_sheet_id(url):
     if not url:
@@ -548,7 +708,6 @@ def _extraer_etiqueta_mes(texto):
 
 
 def _extraer_datos_hoja_embudo_comercial(df_hoja):
-    """Lee cualquier hoja con estructura de Embudo + Asesores + Costos."""
     if df_hoja is None or df_hoja.empty:
         return {}
     matriz = df_hoja.values.tolist()
@@ -633,7 +792,6 @@ def _extraer_datos_hoja_embudo_comercial(df_hoja):
 
 
 def _extraer_datos_hoja_contenido(df_hoja, marca_objetivo):
-    """Lee cualquier hoja con bloques 'REPORTE <MARCA> - <MES>'."""
     if df_hoja is None or df_hoja.empty:
         return {}
     matriz = df_hoja.values.tolist()
@@ -1244,7 +1402,7 @@ def _generar_html_kpi_dashboard(marca_activa, mes_etiqueta, embudo, costos, scor
 
 
 # =============================================================================
-# RENDER PRINCIPAL: RESULTADOS CAMPAÑAS (ESTILO MÓDULO 3 + MULTI-VARIANTE)
+# RENDER PRINCIPAL: RESULTADOS CAMPAÑAS (ESTILO MÓDULO 3 + ESTANDARIZADOR)
 # =============================================================================
 def render():
     db = st.session_state.db
@@ -1308,6 +1466,7 @@ def render():
         "sheet_url": "",
         "hoja_principal": "",
         "hoja_secundaria": "",
+        "mapeo_columnas": {},
     })
 
     # =========================================================================
@@ -1393,18 +1552,19 @@ def render():
     st.markdown("---")
 
     # =========================================================================
-    # 2. SELECTOR DE FLUJO DEL CLIENTE (APP DIRECTA / MAKE O N8N / GOOGLE SHEETS)
+    # 2. SELECTOR DE FLUJO DEL CLIENTE (4 VARIANTES UNIVERSALES)
     # =========================================================================
-    st.markdown("### ⚙️ Extracción de Resultados (App Directa / Make / n8n / Google Sheets)")
+    st.markdown("### ⚙️ Origen de Datos (App Directa / Make o n8n / Excel / Google Sheets)")
 
     modos_disponibles = [
         "Directo desde la App (APIs de Módulo 3)",
+        "Cargar Archivo Excel / CSV (Estandarizador Inteligente)",
         "Automatización Externa (Make o n8n Webhook)",
         "Hoja de Cálculo (Google Sheets)",
     ]
     idx_modo = modos_disponibles.index(cfg_marca.get("modo_obtencion")) if cfg_marca.get("modo_obtencion") in modos_disponibles else 0
 
-    col_m1, col_m2 = st.columns([2.2, 2.8])
+    col_m1, col_m2 = st.columns([2.3, 2.7])
     modo_sel = col_m1.selectbox(
         "¿Cómo deseas obtener los datos de esta marca?",
         modos_disponibles,
@@ -1415,7 +1575,6 @@ def render():
         cfg_marca["modo_obtencion"] = modo_sel
         guardar_datos(db)
 
-    # Selector de periodo común para cualquier variante
     hoy = date.today()
     p_c1, p_c2 = col_m2.columns([1.2, 1.8])
     periodo_tipo = p_c1.selectbox(
@@ -1516,7 +1675,106 @@ def render():
                     st.error(f"Error al consultar Meta Graph API: {e}")
 
     # -------------------------------------------------------------------------
-    # VARIANTE B: AUTOMATIZACIÓN EXTERNA (MAKE O N8N WEBHOOK PROPIO DEL USUARIO)
+    # VARIANTE B: CARGAR ARCHIVO EXCEL / CSV CON AUTO-MAPEO UNIVERSAL
+    # -------------------------------------------------------------------------
+    elif modo_sel == "Cargar Archivo Excel / CSV (Estandarizador Inteligente)":
+        ex_c1, ex_c2 = st.columns([3.3, 1.7])
+        archivo_subido = ex_c1.file_uploader(
+            f"Sube el reporte de {marca_activa} (.xlsx o .csv, sin importar el orden de sus columnas):",
+            type=["xlsx", "xls", "csv"],
+            key=f"m5_uploader_{marca_activa}",
+        )
+        ex_c2.write("")
+        ex_c2.write("")
+        ex_c2.download_button(
+            label="📥 Plantilla Estándar (.xlsx)",
+            data=_generar_plantilla_excel_bytes(),
+            file_name="Plantilla_Resultados_Estandar.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            use_container_width=True,
+        )
+
+        if archivo_subido is not None:
+            try:
+                if archivo_subido.name.lower().endswith(".csv"):
+                    df_excel = pd.read_csv(archivo_subido)
+                else:
+                    xl_file = pd.ExcelFile(archivo_subido)
+                    hoja_xl = xl_file.sheet_names[0]
+                    if len(xl_file.sheet_names) > 1:
+                        hoja_xl = st.selectbox("Selecciona la pestaña del archivo:", xl_file.sheet_names, key=f"m5_xl_sheet_{marca_activa}")
+                    df_excel = xl_file.parse(hoja_xl)
+
+                df_excel = df_excel.dropna(how="all")
+                cols_archivo = ["(Ninguna)"] + [str(c) for c in df_excel.columns]
+                mapeo_detectado = _detectar_mapeo_columnas(df_excel, cfg_marca.get("mapeo_columnas", {}))
+
+                with st.expander("🧩 Mapeo de Columnas (Auto-detectado • Se guarda para esta marca)", expanded=True):
+                    st.caption("Verifica qué columna de tu archivo corresponde a cada métrica. Una vez guardado, la app recordará el formato de este cliente.")
+                    mapeo_final = {}
+                    campos_lista = list(ESQUEMA_ESTANDAR.keys())
+                    for i in range(0, len(campos_lista), 3):
+                        cols_ui = st.columns(3)
+                        for j in range(3):
+                            if i + j < len(campos_lista):
+                                campo_k = campos_lista[i + j]
+                                val_def = mapeo_detectado.get(campo_k, "(Ninguna)")
+                                idx_def = cols_archivo.index(val_def) if val_def in cols_archivo else 0
+                                mapeo_final[campo_k] = cols_ui[j].selectbox(
+                                    ETIQUETAS_CAMPOS_STD[campo_k],
+                                    cols_archivo,
+                                    index=idx_def,
+                                    key=f"m5_map_{marca_activa}_{campo_k}",
+                                )
+
+                    b_imp1, b_imp2 = st.columns([2, 3])
+                    reemplazar_prev = b_imp2.checkbox("Reemplazar datos anteriores de esta marca", value=True, key=f"m5_rep_{marca_activa}")
+                    if b_imp1.button("✅ Procesar y Graficar Archivo", type="primary", use_container_width=True, key=f"m5_proc_xl_{marca_activa}"):
+                        cfg_marca["mapeo_columnas"] = mapeo_final
+                        regs_nuevos, asesores_xl = _estandarizar_dataframe_a_registros(
+                            df_excel, mapeo_final, fallback_fecha=since_s, fuente_lbl="Excel / CSV"
+                        )
+                        if not regs_nuevos:
+                            st.warning("No se encontraron filas con valores numéricos. Revisa el mapeo de columnas.")
+                        else:
+                            if reemplazar_prev:
+                                cfg["ads_data_app"][marca_activa] = regs_nuevos
+                            else:
+                                cfg["ads_data_app"][marca_activa] = cfg["ads_data_app"].get(marca_activa, []) + regs_nuevos
+
+                            # Actualizar citas, ventas y asesores si venían en el Excel
+                            df_r_xl = pd.DataFrame(regs_nuevos)
+                            for mes_k, grp_m in df_r_xl.groupby("MES"):
+                                et_m = _mes_key_a_etiqueta(mes_k)
+                                c_sum = int(grp_m["CITAS_ROW"].sum()) if "CITAS_ROW" in grp_m.columns else 0
+                                v_sum = int(grp_m["VENTAS_ROW"].sum()) if "VENTAS_ROW" in grp_m.columns else 0
+                                if c_sum > 0 or v_sum > 0 or et_m in asesores_xl:
+                                    crm_m = crm_manual_marca.setdefault(et_m, {"citas": 0, "ventas": 0, "vendedores": []})
+                                    if c_sum > 0:
+                                        crm_m["citas"] = c_sum
+                                    if v_sum > 0:
+                                        crm_m["ventas"] = v_sum
+                                    if et_m in asesores_xl:
+                                        lista_v_xl = []
+                                        for nom_a, vals_a in asesores_xl[et_m].items():
+                                            ef_a = round((vals_a["vend"] / vals_a["asist"]) * 100, 1) if vals_a["asist"] > 0 else 0.0
+                                            lista_v_xl.append({
+                                                "Vendedor": nom_a,
+                                                "Asignados / Asistidos": vals_a["asist"],
+                                                "Vendidos": vals_a["vend"],
+                                                "Efectividad (%)": ef_a,
+                                                "Cumple Meta 50%": "✅ Sí" if ef_a >= 50.0 else "⚠️ Bajo Meta",
+                                            })
+                                        crm_m["vendedores"] = lista_v_xl
+
+                            guardar_datos(db)
+                            st.success(f"✅ {len(regs_nuevos)} filas estandarizadas y graficadas correctamente.")
+                            st.rerun()
+            except Exception as e:
+                st.error(f"Error al leer el archivo: {e}")
+
+    # -------------------------------------------------------------------------
+    # VARIANTE C: AUTOMATIZACIÓN EXTERNA (MAKE O N8N WEBHOOK PROPIO DEL USUARIO)
     # -------------------------------------------------------------------------
     elif modo_sel == "Automatización Externa (Make o n8n Webhook)":
         st.caption(
@@ -1559,36 +1817,18 @@ def render():
                             timeout=25,
                         )
                         resp.raise_for_status()
-                        # Si Make o n8n devuelve una lista de registros JSON, importarlos directo a la app
                         try:
                             payload = resp.json()
                             lista_regs = payload if isinstance(payload, list) else payload.get("data", [])
                             if isinstance(lista_regs, list) and lista_regs:
-                                norm_regs = []
-                                for row in lista_regs:
-                                    gasto = _limpiar_numero(row.get("GASTO", row.get("spend", 0)))
-                                    imp = int(_limpiar_numero(row.get("IMPRESIONES", row.get("impressions", 0))))
-                                    alc = int(_limpiar_numero(row.get("ALCANCE", row.get("reach", 0))))
-                                    res = int(_limpiar_numero(row.get("RESULTADOS", row.get("results", 0))))
-                                    f_row = str(row.get("FECHA", row.get("date_start", since_s)))[:10]
-                                    norm_regs.append({
-                                        "RED": str(row.get("RED", "Facebook / Instagram")),
-                                        "TIPO": str(row.get("TIPO", "Pauta (Ads)")),
-                                        "FECHA": f_row,
-                                        "MES": f_row[:7],
-                                        "CAMPANA": str(row.get("CAMPANA", row.get("campaign_name", "Campaña"))),
-                                        "CONJUNTO": str(row.get("CONJUNTO", row.get("adset_name", ""))),
-                                        "ANUNCIO": str(row.get("ANUNCIO", row.get("ad_name", "Anuncio"))),
-                                        "GASTO": round(gasto, 2),
-                                        "IMPRESIONES": imp,
-                                        "ALCANCE": alc,
-                                        "RESULTADOS": res,
-                                        "CPR": round(gasto / res, 2) if res > 0 else 0.0,
-                                        "ES_WA": "whatsapp" in str(row).lower(),
-                                    })
+                                df_wh = pd.DataFrame(lista_regs)
+                                mapeo_wh = _detectar_mapeo_columnas(df_wh)
+                                norm_regs, _ = _estandarizar_dataframe_a_registros(
+                                    df_wh, mapeo_wh, fallback_fecha=since_s, fuente_lbl=motor_sel
+                                )
                                 cfg["ads_data_app"][marca_activa] = norm_regs
                                 guardar_datos(db)
-                                st.success(f"✅ {motor_sel} devolvió {len(norm_regs)} registros y ya se graficaron en la app.")
+                                st.success(f"✅ {motor_sel} devolvió {len(norm_regs)} registros estandarizados y graficados.")
                                 st.rerun()
                         except Exception:
                             pass
@@ -1597,7 +1837,7 @@ def render():
                     st.error(f"Error al ejecutar webhook de {motor_sel}: {e}")
 
     # -------------------------------------------------------------------------
-    # VARIANTE C: HOJA DE CÁLCULO (GOOGLE SHEETS DE CUALQUIER CLIENTE)
+    # VARIANTE D: HOJA DE CÁLCULO (GOOGLE SHEETS DE CUALQUIER CLIENTE)
     # -------------------------------------------------------------------------
     else:
         s1, s2 = st.columns([3.8, 1.2])
@@ -1622,12 +1862,12 @@ def render():
             hs1, hs2, hs3 = st.columns([2, 2, 1])
             h1_act = cfg_marca.get("hoja_principal", "")
             idx1 = lista_p.index(h1_act) if h1_act in lista_p else 0
-            sel1 = hs1.selectbox("Pestaña Embudo / Comercial:", lista_p, index=idx1, key=f"m5_sh_h1_{marca_activa}")
+            sel1 = hs1.selectbox("Pestaña Principal / Tabla:", lista_p, index=idx1, key=f"m5_sh_h1_{marca_activa}")
             val_h1 = hs1.text_input("Nombre pestaña 1:", value=h1_act, key=f"m5_sh_t1_{marca_activa}") if sel1.startswith("✍️") else ("" if sel1 == "(Ninguna)" else sel1)
 
             h2_act = cfg_marca.get("hoja_secundaria", "(Ninguna)")
             idx2 = lista_p.index(h2_act) if h2_act in lista_p else (len(lista_p) - 2)
-            sel2 = hs2.selectbox("Pestaña Contenidos / Anuncios:", lista_p, index=idx2, key=f"m5_sh_h2_{marca_activa}")
+            sel2 = hs2.selectbox("Pestaña Secundaria (Opcional):", lista_p, index=idx2, key=f"m5_sh_h2_{marca_activa}")
             val_h2 = hs2.text_input("Nombre pestaña 2:", value=h2_act, key=f"m5_sh_t2_{marca_activa}") if sel2.startswith("✍️") else ("" if sel2 == "(Ninguna)" else sel2)
 
             hs3.write("")
@@ -1648,13 +1888,23 @@ def render():
     datos_sheets_embudo = {}
     datos_sheets_cont = {}
     sid_activo = _extraer_sheet_id(cfg_marca.get("sheet_url", ""))
-    if sid_activo:
+    if sid_activo and modo_sel == "Hoja de Cálculo (Google Sheets)":
         try:
             if cfg_marca.get("hoja_principal"):
                 df_p1 = _descargar_hoja_cruda(sid_activo, cfg_marca["hoja_principal"])
                 datos_sheets_embudo = _extraer_datos_hoja_embudo_comercial(df_p1)
                 if not datos_sheets_embudo:
                     datos_sheets_cont = _extraer_datos_hoja_contenido(df_p1, marca_activa)
+                # Si no es formato reporte bloque ni embudo lateral, tratarlo como tabla estándar auto-mapeada
+                if not datos_sheets_embudo and not datos_sheets_cont and len(df_p1) > 1:
+                    df_tabla_sh = df_p1.iloc[1:].copy()
+                    df_tabla_sh.columns = [str(c) for c in df_p1.iloc[0]]
+                    mapeo_sh = _detectar_mapeo_columnas(df_tabla_sh, cfg_marca.get("mapeo_columnas", {}))
+                    regs_sh, _ = _estandarizar_dataframe_a_registros(
+                        df_tabla_sh, mapeo_sh, fallback_fecha=since_s, fuente_lbl="Google Sheets"
+                    )
+                    if regs_sh:
+                        registros_app = regs_sh
             if cfg_marca.get("hoja_secundaria"):
                 df_p2 = _descargar_hoja_cruda(sid_activo, cfg_marca["hoja_secundaria"])
                 datos_sheets_cont = _extraer_datos_hoja_contenido(df_p2, marca_activa)
@@ -1733,7 +1983,6 @@ def render():
                 "df_raw_mes": grp,
             }
 
-    # Unir meses provenientes de Google Sheets si aplica
     todas_etiquetas_sh = set(list(datos_sheets_embudo.keys()) + list(datos_sheets_cont.keys()))
     for et_m in todas_etiquetas_sh:
         if et_m not in meses_unificados:
@@ -1868,7 +2117,7 @@ def render():
         st.markdown("---")
         _render_grafica_costos_barras(costos, f"💸 Costos Publicitarios y Rentabilidad — {mes_sel}")
 
-        # Gráfica 3: Efectividad de Asesores (si hay asesores cargados)
+        # Gráfica 3: Efectividad de Asesores
         if vendedores:
             st.markdown("---")
             st.markdown(f"#### 🏆 Efectividad de Asesores (Asignados vs Vendidos • Meta 50%) — {mes_sel}")
@@ -1917,6 +2166,6 @@ def render():
 
     else:
         st.info(
-            f"Selecciona tu flujo arriba (**Directo desde la App**, **Make / n8n** o **Google Sheets**) "
-            f"y descarga los datos de **{marca_activa}** para generar las gráficas."
+            f"Selecciona tu flujo arriba (**Directo desde la App**, **Cargar Excel / CSV**, **Make / n8n** o **Google Sheets**) "
+            f"y descarga o sube los datos de **{marca_activa}** para generar las gráficas."
         )
