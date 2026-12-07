@@ -50,41 +50,51 @@ def _clave_cuenta_vid(id_cuenta=None):
     return "default"
 
 
-def _obtener_correos_y_nombre_equipo(id_cuenta, super_admin_correo="contacto@pointgridmx.com"):
+def _obtener_correos_y_nombre_equipo(id_cuenta):
     cuentas = _cargar_json_seguro(REGISTRO_COMPRADORES_FILE, [])
     candidatos = [id_cuenta]
     if id_cuenta in ("super-admin-global", "cta-super-admin-equipo"):
         candidatos = ["cta-super-admin-equipo", "super-admin-global"]
 
     cuenta = next((c for c in cuentas if c.get("id_cuenta") in candidatos), None)
-    if not cuenta:
-        return "Equipo", []
+    usuario_actual = st.session_state.get("usuario_activo") or {}
 
-    nombre_equipo = cuenta.get("admin_nombre") or id_cuenta
     correos = []
-    for u in cuenta.get("usuarios", []):
-        cor = str(u.get("correo", "")).strip()
-        if cor and cor.lower() != super_admin_correo.lower() and cor not in correos:
-            correos.append(cor)
 
-    admin_cor = str(cuenta.get("admin_correo", "")).strip()
-    if admin_cor and admin_cor.lower() != super_admin_correo.lower() and admin_cor not in correos:
-        correos.append(admin_cor)
+    def _agregar_correo(val):
+        limpio = str(val or "").strip()
+        if limpio and limpio.lower() not in [x.lower() for x in correos]:
+            correos.append(limpio)
+
+    # Incluir siempre el correo del usuario activo y del administrador/integrantes de la cuenta
+    _agregar_correo(usuario_actual.get("correo"))
+
+    if cuenta:
+        nombre_equipo = cuenta.get("admin_nombre") or id_cuenta
+        _agregar_correo(cuenta.get("admin_correo"))
+        for u in cuenta.get("usuarios", []):
+            _agregar_correo(u.get("correo"))
+    else:
+        nombre_equipo = usuario_actual.get("nombre") or id_cuenta
+
+    if not nombre_equipo:
+        nombre_equipo = "Equipo"
 
     return nombre_equipo, correos
 
 
 def usuario_puede_convocar_videollamada(usuario_actual=None):
-    usr = usuario_actual if usuario_actual is not None else (st.session_state.get("usuario_activo") or {})
-    if st.session_state.get("es_super_admin_plataforma"):
-        return True
-    rol = str(usr.get("rol", "")).strip().lower()
-    if rol in ("administrador", "admin", "superadministrador", "líder", "lider"):
-        return True
-    if "puede_videollamada" in usr:
-        return bool(usr.get("puede_videollamada"))
-    permisos = usr.get("permisos") or []
-    return "📹 videollamada" in permisos or "videollamada" in permisos
+    # App exclusiva de PERFECT POINT: todos los miembros del equipo pueden entrar y convocar sin bloqueos
+    return True
+
+
+def obtener_texto_invitacion_reunion():
+    marca_actual = str(
+        st.session_state.get("marca_activa")
+        or (st.session_state.get("db") or {}).get("marca_activa")
+        or "PERFECT POINT"
+    ).strip()
+    return f"Invitación a reunión en PERFECT POINT con {marca_actual}"
 
 
 def construir_url_videollamada_equipo(codigo_sala=None):
@@ -97,27 +107,34 @@ def construir_url_videollamada_equipo(codigo_sala=None):
     nombre_equipo, correos_equipo = _obtener_correos_y_nombre_equipo(clave)
     usuario_actual = st.session_state.get("usuario_activo") or {}
     participante = usuario_actual.get("nombre", "Integrante")
+    marca_actual = str(
+        st.session_state.get("marca_activa")
+        or (st.session_state.get("db") or {}).get("marca_activa")
+        or "PERFECT POINT"
+    ).strip()
 
     query_params = {
         "sala": sala_slug,
         "equipo": nombre_equipo,
+        "marca": marca_actual,
         "usuario": participante,
         "correos": ",".join(correos_equipo),
+        "cam_inicial": "off",
+        "mic_inicial": "off",
+        "antesala": "1",
+        "acceso_libre": "1",
     }
     return sala_slug, f"{VIDEOLLAMADA_BASE_URL}?{urllib.parse.urlencode(query_params)}"
 
 
 def convocar_videollamada_equipo():
-    """Convoca al resto del equipo sin notificar al convocante y abre la sala al líder."""
+    """Convoca al resto del equipo sin notificar al convocante y abre la sala al convocante."""
     usuario_actual = st.session_state.get("usuario_activo") or {}
-    if not usuario_puede_convocar_videollamada(usuario_actual):
-        st.warning("No tienes permiso para convocar videollamadas en este equipo.")
-        return None
-
     clave = _clave_cuenta_vid()
     autor = usuario_actual.get("nombre", "Integrante")
     ahora_loc = _hora_local_actual()
     sala_slug, room_url = construir_url_videollamada_equipo()
+    texto_inv = obtener_texto_invitacion_reunion()
 
     todas_alertas = _cargar_json_seguro(ALERTAS_POR_CUENTA_FILE, {})
     if not isinstance(todas_alertas, dict):
@@ -134,6 +151,7 @@ def convocar_videollamada_equipo():
         "categoria": "Aviso",
         "tipo_aviso": "videollamada",
         "url_videollamada": room_url,
+        "texto_invitacion": texto_inv,
         "excluir_creador": True,
         "titulo": f"Se convoca a una videollamada • {sala_slug}",
         "mensaje": f"{autor} convocó al equipo a una videollamada.",
@@ -154,6 +172,7 @@ def convocar_videollamada_equipo():
         "sala": sala_slug,
         "url": room_url,
         "autor": autor,
+        "invitacion": texto_inv,
     }
     return room_url
 
@@ -168,11 +187,10 @@ def render_aviso_centro_videollamada():
             st.markdown(
                 f"📹 **Sala de videollamada lista** • **{info_vid.get('autor', '')}** convocó al equipo (`{info_vid.get('sala', '')}`)."
             )
+            if info_vid.get("invitacion"):
+                st.caption(info_vid["invitacion"])
         with c_btn:
-            if usuario_puede_convocar_videollamada():
-                st.link_button("🚀 Unirse", info_vid.get("url", VIDEOLLAMADA_BASE_URL), use_container_width=True)
-            else:
-                st.button("🔒 Unirse", key="btn_unir_centro_lock", disabled=True, use_container_width=True)
+            st.link_button("🚀 Unirse", info_vid.get("url", VIDEOLLAMADA_BASE_URL), use_container_width=True)
         with c_x:
             if st.button("✖", key="btn_cerrar_aviso_vid_centro", use_container_width=True):
                 st.session_state.aviso_videollamada_centro = None

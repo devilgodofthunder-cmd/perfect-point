@@ -8,6 +8,12 @@ ALERTAS_POR_CUENTA_FILE = "alertas_por_cuenta.json"
 REGISTRO_COMPRADORES_FILE = "cuentas_clientes_pp.json"
 SUPER_ADMIN_USUARIO_DEFAULT = "Luis Gonzalez"
 
+PRIORIDAD_NIVEL = {
+    "rojo": 0,
+    "amarillo": 1,
+    "verde": 2,
+}
+
 
 def _cargar_json(ruta, default):
     if os.path.exists(ruta):
@@ -98,7 +104,6 @@ def _obtener_integrantes_cuenta(id_cuenta=None):
     nombres = []
     cuentas = _cargar_json(REGISTRO_COMPRADORES_FILE, [])
 
-    # Buscar cuenta coincidente (incluyendo mapeo de super-admin-global -> cta-super-admin-equipo)
     candidatos_ids = [clave]
     if clave in ("super-admin-global", "cta-super-admin-equipo"):
         candidatos_ids = ["cta-super-admin-equipo", "super-admin-global"]
@@ -113,7 +118,6 @@ def _obtener_integrantes_cuenta(id_cuenta=None):
             if nom and nom not in nombres:
                 nombres.append(nom)
 
-    # Si es cuenta del superadmin, asegurar que esté incluido Luis Gonzalez
     if "cta-super-admin-equipo" in candidatos_ids and SUPER_ADMIN_USUARIO_DEFAULT not in nombres:
         nombres.insert(0, SUPER_ADMIN_USUARIO_DEFAULT)
 
@@ -129,16 +133,7 @@ def _obtener_integrantes_cuenta(id_cuenta=None):
 
 
 def usuario_puede_accionar_videollamada(usuario_actual=None):
-    usr = usuario_actual if usuario_actual is not None else (st.session_state.get("usuario_activo") or {})
-    if st.session_state.get("es_super_admin_plataforma"):
-        return True
-    rol = str(usr.get("rol", "")).strip().lower()
-    if rol in ("administrador", "admin", "superadministrador", "líder", "lider"):
-        return True
-    if "puede_videollamada" in usr:
-        return bool(usr.get("puede_videollamada"))
-    permisos = usr.get("permisos") or []
-    return "📹 videollamada" in permisos or "videollamada" in permisos
+    return True
 
 
 def alerta_visible_para_usuario(alerta, usuario_actual):
@@ -303,6 +298,16 @@ def _sincronizar_motor_notificaciones_en_parent(activas_visibles, solicitar_perm
     )
 
 
+def _quitar_de_cola_lateral(alerta_id):
+    cola = st.session_state.get("avisos_laterales_activos")
+    if isinstance(cola, list):
+        st.session_state.avisos_laterales_activos = [
+            x for x in cola if isinstance(x, dict) and x.get("alerta_id") != alerta_id
+        ]
+    if isinstance(st.session_state.get("aviso_lateral_activo"), dict) and st.session_state["aviso_lateral_activo"].get("alerta_id") == alerta_id:
+        st.session_state.aviso_lateral_activo = None
+
+
 def _resolver_alerta_por_id(alerta_id, nota_resolucion=""):
     clave = _clave_cuenta_efectiva()
     todas_alertas = obtener_alertas_cuenta(clave)
@@ -325,8 +330,7 @@ def _resolver_alerta_por_id(alerta_id, nota_resolucion=""):
 
     st.session_state.alerta_resolviendo_id = None
     st.session_state.alerta_postergando_id = None
-    if isinstance(st.session_state.get("aviso_lateral_activo"), dict) and st.session_state["aviso_lateral_activo"].get("alerta_id") == alerta_id:
-        st.session_state.aviso_lateral_activo = None
+    _quitar_de_cola_lateral(alerta_id)
 
 
 def _postergar_alerta_por_id(alerta_id, minutos=30):
@@ -349,8 +353,7 @@ def _postergar_alerta_por_id(alerta_id, minutos=30):
     todas_alertas[clave]["activas"] = activas
     _guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
     st.session_state.alerta_postergando_id = None
-    if isinstance(st.session_state.get("aviso_lateral_activo"), dict) and st.session_state["aviso_lateral_activo"].get("alerta_id") == alerta_id:
-        st.session_state.aviso_lateral_activo = None
+    _quitar_de_cola_lateral(alerta_id)
 
 
 def activar_aviso_en_hora(alerta, clave_unica):
@@ -362,20 +365,33 @@ def activar_aviso_en_hora(alerta, clave_unica):
 
     ahora_loc = obtener_hora_local_actual()
     nv = alerta.get("nivel", "verde")
+    nv_limpio = nv if nv in ("verde", "amarillo", "rojo") else "verde"
     prog_12h = _formatear_prog_para_mostrar(alerta)
     titulo = f"PERFECT POINT • {alerta.get('categoria', 'Recordatorio')}: {alerta.get('titulo', '')}"
     cuerpo = f"{alerta.get('mensaje', '')} • {alerta.get('destino_etiqueta', '')} (Prog: {prog_12h})"
 
-    st.session_state.aviso_lateral_activo = {
+    item_aviso = {
         "titulo": titulo,
         "cuerpo": cuerpo,
-        "nivel": nv if nv in ("verde", "amarillo", "rojo") else "verde",
+        "nivel": nv_limpio,
         "clave": clave_unica,
         "alerta_id": alerta.get("id"),
         "tipo_aviso": alerta.get("tipo_aviso", "alerta"),
         "url_videollamada": alerta.get("url_videollamada", ""),
         "hora": a_formato_12h(ahora_loc),
+        "orden_llegada": len(st.session_state.get("notificaciones_disparadas", [])),
     }
+
+    if not isinstance(st.session_state.get("avisos_laterales_activos"), list):
+        st.session_state.avisos_laterales_activos = []
+
+    aid_actual = item_aviso.get("alerta_id")
+    st.session_state.avisos_laterales_activos = [
+        x for x in st.session_state.avisos_laterales_activos
+        if not (aid_actual and x.get("alerta_id") == aid_actual)
+    ]
+    st.session_state.avisos_laterales_activos.append(item_aviso)
+    st.session_state.aviso_lateral_activo = item_aviso
 
 
 def _render_caja_resolucion_o_postergacion(alerta, idx_sufijo):
@@ -425,130 +441,152 @@ def _render_caja_resolucion_o_postergacion(alerta, idx_sufijo):
 
 
 def render_aviso_flotante_luminoso():
-    """Aviso flotante luminoso (verde, amarillo o rojo) sin recortes y siempre con Resolver y Postergar."""
-    aviso = st.session_state.get("aviso_lateral_activo")
-    if not aviso:
+    """Lista de avisos flotantes ordenada por prioridad (rojo > amarillo > verde) mientras no se atiendan."""
+    clave = _clave_cuenta_efectiva()
+    todas_alertas = obtener_alertas_cuenta(clave)
+    ids_activos_en_db = {x.get("id") for x in todas_alertas[clave].get("activas", []) if x.get("id")}
+
+    cola = st.session_state.get("avisos_laterales_activos")
+    if not isinstance(cola, list):
+        cola = []
+    if not cola and isinstance(st.session_state.get("aviso_lateral_activo"), dict):
+        cola = [st.session_state["aviso_lateral_activo"]]
+
+    cola_vigente = [
+        x for x in cola
+        if isinstance(x, dict) and (not x.get("alerta_id") or x.get("alerta_id") in ids_activos_en_db)
+    ]
+
+    # Ordenar por prioridad: rojo (0) -> amarillo (1) -> verde (2), y luego por orden de llegada
+    cola_ordenada = sorted(
+        cola_vigente,
+        key=lambda item: (
+            PRIORIDAD_NIVEL.get(item.get("nivel", "verde"), 2),
+            int(item.get("orden_llegada", 0)),
+        ),
+    )
+    st.session_state.avisos_laterales_activos = cola_ordenada
+
+    if not cola_ordenada:
         return
 
-    aid = aviso.get("alerta_id")
-    nv = aviso.get("nivel", "verde")
-    es_videollamada = aviso.get("tipo_aviso") == "videollamada"
-    url_vid = aviso.get("url_videollamada", "")
-
-    colores_nivel = {
-        "verde": ("#22c55e", "rgba(34, 197, 94, 0.24)", "rgba(34, 197, 94, 0.85)"),
-        "amarillo": ("#eab308", "rgba(234, 179, 8, 0.24)", "rgba(234, 179, 8, 0.85)"),
-        "rojo": ("#ef4444", "rgba(239, 68, 68, 0.28)", "rgba(239, 68, 68, 0.9)"),
-    }
-    hex_c, bg_c, glow_c = colores_nivel.get(nv, colores_nivel["verde"])
-
-    # Tarjeta limpia dentro del panel (nunca fija recortada fuera de pantalla)
     st.markdown(
-        f"""
+        """
         <style>
-        @keyframes ppFlotanteLuminoso {{
-            0%, 100% {{
-                box-shadow: 0 0 14px {glow_c}, 0 0 26px {bg_c};
-                border-color: {hex_c};
-            }}
-            50% {{
-                box-shadow: 0 0 22px {glow_c}, 0 0 38px {bg_c};
-                border-color: #ffffff;
-            }}
-        }}
-        .pp-aviso-flotante-box {{
+        @keyframes ppFlotanteLuminoso {
+            0%, 100% {
+                transform: translateY(0px);
+            }
+            50% {
+                transform: translateY(-2px);
+            }
+        }
+        .pp-aviso-flotante-box {
             background: rgba(8, 13, 15, 0.98);
-            border: 2px solid {hex_c};
-            border-left: 7px solid {hex_c};
             border-radius: 14px;
-            padding: 12px 14px;
-            margin: 8px 0 10px 0;
-            animation: ppFlotanteLuminoso 1.6s ease-in-out infinite;
-        }}
-        .pp-letrero-badge {{
+            padding: 11px 13px;
+            margin: 8px 0 6px 0;
+            animation: ppFlotanteLuminoso 1.8s ease-in-out infinite;
+        }
+        .pp-letrero-badge {
             display: inline-block;
-            font-size: 0.7rem;
+            font-size: 0.68rem;
             font-weight: 900;
             text-transform: uppercase;
             letter-spacing: 0.8px;
-            color: {hex_c};
-            background: {bg_c};
             padding: 2px 8px;
             border-radius: 999px;
             margin-bottom: 5px;
-        }}
+        }
         </style>
-        <div class="pp-aviso-flotante-box">
-            <div class="pp-letrero-badge">PERFECT POINT • {"VIDEOLLAMADA" if es_videollamada else nv.upper()} • {aviso.get("hora", "")}</div>
-            <div style="font-weight:800; font-size:0.92rem; color:#ffffff; word-wrap:break-word;">{aviso.get("titulo", "")}</div>
-            <div style="font-size:0.81rem; color:#e2e8f0; margin-top:4px; word-wrap:break-word;">{aviso.get("cuerpo", "")}</div>
-        </div>
         """,
         unsafe_allow_html=True,
     )
 
-    if es_videollamada and url_vid:
-        puede_accionar = usuario_puede_accionar_videollamada()
-        if puede_accionar:
+    colores_nivel = {
+        "verde": ("#22c55e", "rgba(34, 197, 94, 0.24)", "rgba(34, 197, 94, 0.72)"),
+        "amarillo": ("#eab308", "rgba(234, 179, 8, 0.24)", "rgba(234, 179, 8, 0.75)"),
+        "rojo": ("#ef4444", "rgba(239, 68, 68, 0.28)", "rgba(239, 68, 68, 0.85)"),
+    }
+
+    for idx_av, aviso in enumerate(cola_ordenada):
+        aid = aviso.get("alerta_id") or f"sin-id-{idx_av}"
+        nv = aviso.get("nivel", "verde")
+        es_videollamada = aviso.get("tipo_aviso") == "videollamada"
+        url_vid = aviso.get("url_videollamada", "")
+        hex_c, bg_c, glow_c = colores_nivel.get(nv, colores_nivel["verde"])
+
+        st.markdown(
+            f"""
+            <div class="pp-aviso-flotante-box" style="border: 2px solid {hex_c}; border-left: 7px solid {hex_c}; box-shadow: 0 0 14px {glow_c}, 0 0 22px {bg_c};">
+                <div class="pp-letrero-badge" style="color:{hex_c}; background:{bg_c};">#{idx_av + 1} • {"VIDEOLLAMADA" if es_videollamada else nv.upper()} • {aviso.get("hora", "")}</div>
+                <div style="font-weight:800; font-size:0.9rem; color:#ffffff; word-wrap:break-word;">{aviso.get("titulo", "")}</div>
+                <div style="font-size:0.8rem; color:#e2e8f0; margin-top:4px; word-wrap:break-word;">{aviso.get("cuerpo", "")}</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        if es_videollamada and url_vid:
             st.link_button("🚀 Unirse a videollamada", url_vid, use_container_width=True)
-        else:
-            st.button("🔒 Unirse a videollamada", key=f"flot_vid_lock_{aid}", disabled=True, use_container_width=True)
 
-    # Todos los avisos flotantes (verdes, amarillos, rojos y videollamadas) incluyen Resolver y Postergar
-    if aid:
-        b1, b2 = st.columns(2, gap="small")
-        with b1:
-            if st.button("✅ Resolver", key=f"flot_res_{aid}", use_container_width=True):
-                st.session_state.alerta_resolviendo_id = aid
-                st.session_state.alerta_postergando_id = None
-                st.rerun()
-        with b2:
-            if st.button("⏱️ Postergar", key=f"flot_pos_{aid}", use_container_width=True):
-                st.session_state.alerta_postergando_id = aid
-                st.session_state.alerta_resolviendo_id = None
-                st.rerun()
-
-        if st.session_state.get("alerta_resolviendo_id") == aid:
-            nota_flot = st.text_input(
-                "¿Cómo se resolvió?",
-                placeholder="Ej. Ya le llamé a Juan",
-                key=f"flot_nota_{aid}",
-            )
-            fc1, fc2 = st.columns(2, gap="small")
-            with fc1:
-                if st.button("Confirmar", key=f"flot_conf_{aid}", use_container_width=True):
-                    _resolver_alerta_por_id(aid, nota_resolucion=nota_flot)
+        if aviso.get("alerta_id"):
+            real_id = aviso.get("alerta_id")
+            b1, b2 = st.columns(2, gap="small")
+            with b1:
+                if st.button("✅ Resolver", key=f"flot_res_{real_id}_{idx_av}", use_container_width=True):
+                    st.session_state.alerta_resolviendo_id = real_id
+                    st.session_state.alerta_postergando_id = None
                     st.rerun()
-            with fc2:
-                if st.button("Cancelar", key=f"flot_canc_{aid}", use_container_width=True):
+            with b2:
+                if st.button("⏱️ Postergar", key=f"flot_pos_{real_id}_{idx_av}", use_container_width=True):
+                    st.session_state.alerta_postergando_id = real_id
                     st.session_state.alerta_resolviendo_id = None
                     st.rerun()
 
-        if st.session_state.get("alerta_postergando_id") == aid:
-            st.markdown(
-                """<div class="pp-monito-dialog">
+            if st.session_state.get("alerta_resolviendo_id") == real_id:
+                nota_flot = st.text_input(
+                    "¿Cómo se resolvió?",
+                    placeholder="Ej. Ya le llamé a Juan",
+                    key=f"flot_nota_{real_id}_{idx_av}",
+                )
+                fc1, fc2 = st.columns(2, gap="small")
+                with fc1:
+                    if st.button("Confirmar", key=f"flot_conf_{real_id}_{idx_av}", use_container_width=True):
+                        _resolver_alerta_por_id(real_id, nota_resolucion=nota_flot)
+                        st.rerun()
+                with fc2:
+                    if st.button("Cancelar", key=f"flot_canc_{real_id}_{idx_av}", use_container_width=True):
+                        st.session_state.alerta_resolviendo_id = None
+                        st.rerun()
+
+            if st.session_state.get("alerta_postergando_id") == real_id:
+                st.markdown(
+                    """<div class="pp-monito-dialog">
 <div class="pp-monito-avatar">🤖</div>
 <div class="pp-monito-bubble">Ya no postergues¡¡ Debes avanzar</div>
 </div>""",
-                unsafe_allow_html=True,
-            )
-            fp1, fp2, fp3 = st.columns(3, gap="small")
-            with fp1:
-                if st.button("+30 min", key=f"flot_pos30_{aid}", use_container_width=True):
-                    _postergar_alerta_por_id(aid, minutos=30)
-                    st.rerun()
-            with fp2:
-                if st.button("+1 hora", key=f"flot_pos60_{aid}", use_container_width=True):
-                    _postergar_alerta_por_id(aid, minutos=60)
-                    st.rerun()
-            with fp3:
-                if st.button("Cancelar", key=f"flot_canc_pos_{aid}", use_container_width=True):
-                    st.session_state.alerta_postergando_id = None
-                    st.rerun()
-    else:
-        if st.button("✖ Ocultar aviso", key="flot_hide_sin_id", use_container_width=True):
-            st.session_state.aviso_lateral_activo = None
-            st.rerun()
+                    unsafe_allow_html=True,
+                )
+                fp1, fp2, fp3 = st.columns(3, gap="small")
+                with fp1:
+                    if st.button("+30 min", key=f"flot_pos30_{real_id}_{idx_av}", use_container_width=True):
+                        _postergar_alerta_por_id(real_id, minutos=30)
+                        st.rerun()
+                with fp2:
+                    if st.button("+1 hora", key=f"flot_pos60_{real_id}_{idx_av}", use_container_width=True):
+                        _postergar_alerta_por_id(real_id, minutos=60)
+                        st.rerun()
+                with fp3:
+                    if st.button("Cancelar", key=f"flot_canc_pos_{real_id}_{idx_av}", use_container_width=True):
+                        st.session_state.alerta_postergando_id = None
+                        st.rerun()
+        else:
+            if st.button("✖ Ocultar aviso", key=f"flot_hide_{idx_av}", use_container_width=True):
+                st.session_state.avisos_laterales_activos = [
+                    x for j, x in enumerate(cola_ordenada) if j != idx_av
+                ]
+                st.rerun()
 
 
 @st.fragment(run_every="10s")
@@ -688,6 +726,7 @@ def render_micro_alertas_en_pantalla():
     if st.button("🗑️ Borrar todo el historial", key="btn_borrar_todo_historial", use_container_width=True):
         todas_alertas[clave] = {"activas": [], "archivadas": []}
         st.session_state.aviso_lateral_activo = None
+        st.session_state.avisos_laterales_activos = []
         st.session_state.alerta_resolviendo_id = None
         st.session_state.alerta_postergando_id = None
         _guardar_json(ALERTAS_POR_CUENTA_FILE, todas_alertas)
@@ -720,12 +759,9 @@ def render_micro_alertas_en_pantalla():
             st.markdown(alerta_html, unsafe_allow_html=True)
 
             if es_vid:
-                puede_unirse = usuario_puede_accionar_videollamada(usuario_actual)
                 url_v = a.get("url_videollamada", "")
-                if puede_unirse and url_v:
+                if url_v:
                     st.link_button("🚀 Unirse", url_v, use_container_width=True)
-                else:
-                    st.button("🔒 Unirse (sin permiso)", key=f"unir_vid_{a['id']}_{idx}", disabled=True, use_container_width=True)
 
             b_res, b_pos = st.columns(2, gap="small")
             with b_res:
