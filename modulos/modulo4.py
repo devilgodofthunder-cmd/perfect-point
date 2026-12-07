@@ -137,19 +137,17 @@ def _extraer_info_google_maps(entrada: str, google_api_key: str = "") -> dict:
             )
             if m_meta:
                 desc_meta = html_lib.unescape(m_meta.group(1)).strip()
-                # Google Maps suele poner "Dirección · Lugar" o solo la dirección completa
                 if any(c.isdigit() for c in desc_meta) and "," in desc_meta and "google" not in desc_meta.lower():
                     dir_limpia = desc_meta.split("·")[0].strip()
                     if len(dir_limpia) > 12:
                         return {"url_maps": texto, "direccion": dir_limpia}
 
-        # 2. Extraer coordenadas exactas del pin (!3dLAT!4dLNG tiene prioridad sobre @LAT,LNG de cámara)
+        # 2. Extraer coordenadas exactas del pin (!3dLAT!4dLNG tiene prioridad sobre @LAT,LNG)
         m_pin = re.search(r"!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)", url_final)
         m_at = re.search(r"@(-?\d+\.\d+),(-?\d+\.\d+)", url_final)
         m_q = re.search(r"[?&](?:q|query|ll)=(-?\d+\.\d+),(-?\d+\.\d+)", url_final)
         m_coords = m_pin or m_q or m_at
 
-        # Extraer nombre del lugar desde /place/Nombre+Del+Lugar/
         lugar_url = ""
         m_place = re.search(r"/place/([^/@?]+)", url_final)
         if m_place:
@@ -199,7 +197,6 @@ def _extraer_info_google_maps(entrada: str, google_api_key: str = "") -> dict:
                 pass
 
         if lugar_url:
-            # Buscar por el nombre del lugar extraído del enlace
             res_lugar = _extraer_info_google_maps(lugar_url, google_api_key)
             return {"url_maps": texto, "direccion": res_lugar["direccion"] or lugar_url}
 
@@ -226,7 +223,6 @@ def _extraer_info_google_maps(entrada: str, google_api_key: str = "") -> dict:
         except Exception:
             pass
 
-    # Búsqueda con Nominatim (incluyendo sesión México si no se especificó país)
     consultas_nom = [texto]
     if "méxico" not in texto.lower() and "mexico" not in texto.lower():
         consultas_nom.append(f"{texto}, México")
@@ -255,6 +251,34 @@ def _extraer_info_google_maps(entrada: str, google_api_key: str = "") -> dict:
             continue
 
     return {"url_maps": url_generada, "direccion": texto}
+
+
+# =============================================================================
+# CALLBACKS SEGUROS DE SESSION_STATE PARA JALAR DIRECCIÓN DE GOOGLE MAPS
+# =============================================================================
+def _cb_jalar_direccion_nuevo(google_api_key: str):
+    consulta = st.session_state.get("new_ev_maps_query", "").strip()
+    if not consulta:
+        return
+    res = _extraer_info_google_maps(consulta, google_api_key)
+    st.session_state["new_ev_url_maps"] = res["url_maps"]
+    if res["direccion"]:
+        st.session_state["new_ev_dir_completa"] = res["direccion"]
+
+
+def _cb_jalar_direccion_editar(db, ev_actual, id_ev_activo: str, google_api_key: str):
+    key_in = f"ed_maps_in_{id_ev_activo}"
+    key_dir = f"ed_dir_comp_{id_ev_activo}"
+    consulta = st.session_state.get(key_in, "").strip()
+    if not consulta:
+        return
+    res = _extraer_info_google_maps(consulta, google_api_key)
+    ev_actual["url_maps"] = res["url_maps"]
+    st.session_state[key_in] = res["url_maps"]
+    if res["direccion"]:
+        ev_actual["direccion_completa"] = res["direccion"]
+        st.session_state[key_dir] = res["direccion"]
+    _persistir_todo(db)
 
 
 def _asegurar_stock_marca(db, marca_activa):
@@ -1771,24 +1795,23 @@ def render():
             horario_ev = f3.text_input("Horario del evento:", placeholder="Ej. 10:00 AM a 06:00 PM", key="new_ev_hor")
             ventas_proy_ev = f4.number_input("Ventas proyectadas (unidades):", min_value=0, step=1, key="new_ev_vta")
 
-            # Ubicación con Google Maps y extracción automática de dirección escrita
+            # Ubicación con Google Maps (usando on_click antes de instanciar los inputs destino)
             st.markdown("**📍 Ubicación del Evento (Google Maps)**")
             gm_c1, gm_c2 = st.columns([3.2, 1.2])
-            busqueda_maps_new = gm_c1.text_input(
+            gm_c1.text_input(
                 "Enlace de Google Maps o búsqueda de lugar:",
                 placeholder="Ej. https://maps.app.goo.gl/... o 'Circo Volador CDMX'",
                 key="new_ev_maps_query",
             )
             gm_c2.write("")
             gm_c2.write("")
-            if gm_c2.button("📍 Jalar Dirección", key="btn_new_ev_maps", use_container_width=True):
-                if busqueda_maps_new.strip():
-                    with st.spinner("Consultando Google Maps y jalando dirección escrita..."):
-                        res_geo_new = _extraer_info_google_maps(busqueda_maps_new, google_api_key)
-                        st.session_state["new_ev_url_maps"] = res_geo_new["url_maps"]
-                        if res_geo_new["direccion"]:
-                            st.session_state["new_ev_dir_completa"] = res_geo_new["direccion"]
-                        st.rerun()
+            gm_c2.button(
+                "📍 Jalar Dirección",
+                key="btn_new_ev_maps",
+                use_container_width=True,
+                on_click=_cb_jalar_direccion_nuevo,
+                args=(google_api_key,),
+            )
 
             u_c1, u_c2 = st.columns([1.4, 2.6])
             url_maps_new = u_c1.text_input("Enlace Google Maps:", key="new_ev_url_maps")
@@ -1914,6 +1937,7 @@ def render():
                     _persistir_todo(db)
                     st.session_state.borrador_items_evento = []
                     st.session_state.m4_mostrar_nuevo_ev = False
+                    st.session_state.pop("new_ev_maps_query", None)
                     st.session_state.pop("new_ev_url_maps", None)
                     st.session_state.pop("new_ev_dir_completa", None)
                     st.success(f"Requerimiento '{nombre_ev}' guardado correctamente.")
@@ -1984,38 +2008,36 @@ def render():
         ev_actual["fecha_fin"] = max(n_ini, n_fin).strftime("%Y-%m-%d")
         ev_actual["ventas_proyectadas"] = ed8.number_input("Ventas proyectadas (unidades):", min_value=0, value=ventas_unidades, step=1, key=f"ed_vta_{id_ev_activo}")
 
-        # Ubicación con Google Maps y extracción automática de dirección escrita
+        # Ubicación con Google Maps (usando on_click antes de instanciar los inputs)
         st.markdown("**📍 Ubicación del Evento (Google Maps)**")
+        key_ed_maps = f"ed_maps_in_{id_ev_activo}"
+        key_ed_dir = f"ed_dir_comp_{id_ev_activo}"
+        if key_ed_maps not in st.session_state:
+            st.session_state[key_ed_maps] = ev_actual.get("url_maps", "")
+        if key_ed_dir not in st.session_state:
+            st.session_state[key_ed_dir] = ev_actual.get("direccion_completa", "")
+
         gm_ed1, gm_ed2 = st.columns([3.2, 1.2])
         ed_maps_in = gm_ed1.text_input(
             "Enlace de Google Maps (o busca el lugar para jalar la dirección):",
-            value=ev_actual.get("url_maps", ""),
             placeholder="https://maps.app.goo.gl/... o 'Circo Volador CDMX'",
-            key=f"ed_maps_in_{id_ev_activo}",
+            key=key_ed_maps,
         )
         gm_ed2.write("")
         gm_ed2.write("")
-        if gm_ed2.button("📍 Jalar Dirección de Maps", key=f"btn_ed_maps_{id_ev_activo}", use_container_width=True):
-            if ed_maps_in.strip():
-                with st.spinner("Extrayendo dirección escrita desde Google Maps..."):
-                    res_geo_ed = _extraer_info_google_maps(ed_maps_in, google_api_key)
-                    ev_actual["url_maps"] = res_geo_ed["url_maps"]
-                    if res_geo_ed["direccion"]:
-                        ev_actual["direccion_completa"] = res_geo_ed["direccion"]
-                    # Sincronizar keys del session_state para reflejar de inmediato el cambio en pantalla
-                    st.session_state[f"ed_maps_in_{id_ev_activo}"] = ev_actual["url_maps"]
-                    st.session_state[f"ed_dir_comp_{id_ev_activo}"] = ev_actual.get("direccion_completa", "")
-                    _persistir_todo(db)
-                    st.rerun()
+        gm_ed2.button(
+            "📍 Jalar Dirección de Maps",
+            key=f"btn_ed_maps_{id_ev_activo}",
+            use_container_width=True,
+            on_click=_cb_jalar_direccion_editar,
+            args=(db, ev_actual, id_ev_activo, google_api_key),
+        )
 
         ev_actual["url_maps"] = ed_maps_in.strip()
-        if f"ed_dir_comp_{id_ev_activo}" not in st.session_state:
-            st.session_state[f"ed_dir_comp_{id_ev_activo}"] = ev_actual.get("direccion_completa", "")
-
         ev_actual["direccion_completa"] = st.text_input(
             "Dirección completa escrita:",
             placeholder="Ej. Calz. de la Viga 146, Jamaica, Venustiano Carranza, 15800 Ciudad de México, CDMX",
-            key=f"ed_dir_comp_{id_ev_activo}",
+            key=key_ed_dir,
         )
         if ev_actual.get("url_maps"):
             st.link_button("🗺️ Ver Ubicación en Google Maps ↗", ev_actual["url_maps"])
