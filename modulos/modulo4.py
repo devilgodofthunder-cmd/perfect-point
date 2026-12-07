@@ -1,5 +1,6 @@
 import io
 import re
+import html as html_lib
 import json
 import uuid
 import calendar
@@ -57,30 +58,98 @@ def _persistir_todo(db):
         pass
 
 
+def _formatear_direccion_nominatim_mx(address_dict: dict) -> str:
+    """Formatea componentes estructurados al estilo Google Maps México:
+    Calle Número, Colonia, Alcaldía/Municipio, C.P. Ciudad, Estado"""
+    if not address_dict:
+        return ""
+
+    calle = address_dict.get("road") or address_dict.get("pedestrian") or address_dict.get("avenue") or ""
+    numero = address_dict.get("house_number") or ""
+    calle_num = f"{calle} {numero}".strip()
+
+    colonia = (
+        address_dict.get("neighbourhood")
+        or address_dict.get("suburb")
+        or address_dict.get("quarter")
+        or address_dict.get("residential")
+        or ""
+    )
+    alcaldia = (
+        address_dict.get("borough")
+        or address_dict.get("city_district")
+        or address_dict.get("municipality")
+        or address_dict.get("county")
+        or ""
+    )
+    cp = address_dict.get("postcode") or ""
+    ciudad = address_dict.get("city") or address_dict.get("town") or address_dict.get("village") or ""
+    estado = address_dict.get("state") or ""
+
+    if "ciudad de méxico" in estado.lower() or "ciudad de méxico" in ciudad.lower():
+        ciudad_estado = f"{cp} Ciudad de México, CDMX".strip()
+    else:
+        cp_ciudad = f"{cp} {ciudad}".strip()
+        ciudad_estado = ", ".join(p for p in [cp_ciudad, estado] if p)
+
+    partes = []
+    for p in [calle_num, colonia, alcaldia, ciudad_estado]:
+        if p and p not in partes:
+            partes.append(p)
+
+    return ", ".join(partes)
+
+
 def _extraer_info_google_maps(entrada: str, google_api_key: str = "") -> dict:
     """
     A partir de una URL de Google Maps (larga o corta) o búsqueda de lugar,
-    resuelve redirecciones y obtiene la dirección escrita completa.
+    resuelve redirecciones y obtiene la dirección escrita completa estilo Google Maps
+    (Ej. Calz. de la Viga 146, Jamaica, Venustiano Carranza, 15800 Ciudad de México, CDMX).
     """
     texto = (entrada or "").strip()
     if not texto:
         return {"url_maps": "", "direccion": ""}
 
-    url_final = texto
-    headers_http = {"User-Agent": "Mozilla/5.0 (PerfectPointApp/1.0)"}
+    headers_http = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        "Accept-Language": "es-MX,es;q=0.9",
+    }
 
-    if re.match(r"^https?://", texto, re.IGNORECASE):
+    url_final = texto
+    html_maps = ""
+    es_url = bool(re.match(r"^https?://", texto, re.IGNORECASE))
+
+    if es_url:
         try:
-            resp = requests.get(texto, allow_redirects=True, timeout=10, headers=headers_http)
+            resp = requests.get(texto, allow_redirects=True, timeout=12, headers=headers_http)
             if resp.url:
                 url_final = resp.url
+            html_maps = resp.text or ""
         except Exception:
             url_final = texto
 
-        m_coords = re.search(r"@(-?\d+\.\d+),(-?\d+\.\d+)", url_final)
-        if not m_coords:
-            m_coords = re.search(r"[?&](?:q|query|ll)=(-?\d+\.\d+),(-?\d+\.\d+)", url_final)
+        # 1. Intentar leer dirección oficial directamente desde meta tags de Google Maps
+        if html_maps:
+            m_meta = re.search(
+                r'<meta[^>]+(?:property="og:description"|name="description")[^>]+content="([^"]+)"',
+                html_maps,
+                re.IGNORECASE,
+            )
+            if m_meta:
+                desc_meta = html_lib.unescape(m_meta.group(1)).strip()
+                # Google Maps suele poner "Dirección · Lugar" o solo la dirección completa
+                if any(c.isdigit() for c in desc_meta) and "," in desc_meta and "google" not in desc_meta.lower():
+                    dir_limpia = desc_meta.split("·")[0].strip()
+                    if len(dir_limpia) > 12:
+                        return {"url_maps": texto, "direccion": dir_limpia}
 
+        # 2. Extraer coordenadas exactas del pin (!3dLAT!4dLNG tiene prioridad sobre @LAT,LNG de cámara)
+        m_pin = re.search(r"!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)", url_final)
+        m_at = re.search(r"@(-?\d+\.\d+),(-?\d+\.\d+)", url_final)
+        m_q = re.search(r"[?&](?:q|query|ll)=(-?\d+\.\d+),(-?\d+\.\d+)", url_final)
+        m_coords = m_pin or m_q or m_at
+
+        # Extraer nombre del lugar desde /place/Nombre+Del+Lugar/
         lugar_url = ""
         m_place = re.search(r"/place/([^/@?]+)", url_final)
         if m_place:
@@ -92,67 +161,98 @@ def _extraer_info_google_maps(entrada: str, google_api_key: str = "") -> dict:
 
         if m_coords:
             lat, lng = m_coords.group(1), m_coords.group(2)
+
             if google_api_key:
                 try:
                     g_resp = requests.get(
                         "https://maps.googleapis.com/maps/api/geocode/json",
-                        params={"latlng": f"{lat},{lng}", "key": google_api_key, "language": "es"},
+                        params={"latlng": f"{lat},{lng}", "key": google_api_key, "language": "es", "region": "mx"},
                         timeout=10,
                     ).json()
                     if g_resp.get("results"):
                         dir_g = g_resp["results"][0].get("formatted_address", "")
                         if dir_g:
-                            prefix = f"{lugar_url} — " if lugar_url and lugar_url.lower() not in dir_g.lower() else ""
-                            return {"url_maps": texto, "direccion": f"{prefix}{dir_g}"}
+                            return {"url_maps": texto, "direccion": dir_g}
                 except Exception:
                     pass
 
             try:
                 nom_resp = requests.get(
                     "https://nominatim.openstreetmap.org/reverse",
-                    params={"lat": lat, "lon": lng, "format": "jsonv2", "accept-language": "es"},
+                    params={
+                        "lat": lat,
+                        "lon": lng,
+                        "format": "jsonv2",
+                        "addressdetails": 1,
+                        "zoom": 18,
+                        "accept-language": "es",
+                    },
                     headers=headers_http,
                     timeout=10,
                 ).json()
-                dir_nom = nom_resp.get("display_name", "")
-                if dir_nom:
-                    prefix = f"{lugar_url} — " if lugar_url and lugar_url.lower() not in dir_nom.lower() else ""
-                    return {"url_maps": texto, "direccion": f"{prefix}{dir_nom}"}
+                dir_fmt = _formatear_direccion_nominatim_mx(nom_resp.get("address", {}))
+                if dir_fmt:
+                    return {"url_maps": texto, "direccion": dir_fmt}
+                if nom_resp.get("display_name"):
+                    return {"url_maps": texto, "direccion": nom_resp["display_name"]}
             except Exception:
                 pass
 
         if lugar_url:
-            return {"url_maps": texto, "direccion": lugar_url}
+            # Buscar por el nombre del lugar extraído del enlace
+            res_lugar = _extraer_info_google_maps(lugar_url, google_api_key)
+            return {"url_maps": texto, "direccion": res_lugar["direccion"] or lugar_url}
+
         return {"url_maps": texto, "direccion": ""}
 
-    # Si el usuario escribió texto en lugar de URL
+    # 3. Si el usuario escribió texto (ej. "Circo Volador" o "Circo Volador CDMX")
     url_generada = f"https://www.google.com/maps/search/?api=1&query={quote_plus(texto)}"
+
     if google_api_key:
         try:
             g_resp = requests.get(
                 "https://maps.googleapis.com/maps/api/geocode/json",
-                params={"address": texto, "key": google_api_key, "language": "es"},
+                params={"address": texto, "key": google_api_key, "language": "es", "region": "mx"},
                 timeout=10,
             ).json()
             if g_resp.get("results"):
-                dir_g = g_resp["results"][0].get("formatted_address", "")
+                res0 = g_resp["results"][0]
+                dir_g = res0.get("formatted_address", "")
+                place_id = res0.get("place_id", "")
+                if place_id:
+                    url_generada = f"https://www.google.com/maps/search/?api=1&query={quote_plus(texto)}&query_place_id={place_id}"
                 if dir_g:
                     return {"url_maps": url_generada, "direccion": dir_g}
         except Exception:
             pass
 
-    try:
-        nom_s = requests.get(
-            "https://nominatim.openstreetmap.org/search",
-            params={"q": texto, "format": "jsonv2", "limit": 1, "accept-language": "es"},
-            headers=headers_http,
-            timeout=10,
-        ).json()
-        if isinstance(nom_s, list) and nom_s:
-            dir_nom = nom_s[0].get("display_name", texto)
-            return {"url_maps": url_generada, "direccion": dir_nom}
-    except Exception:
-        pass
+    # Búsqueda con Nominatim (incluyendo sesión México si no se especificó país)
+    consultas_nom = [texto]
+    if "méxico" not in texto.lower() and "mexico" not in texto.lower():
+        consultas_nom.append(f"{texto}, México")
+
+    for q_nom in consultas_nom:
+        try:
+            nom_s = requests.get(
+                "https://nominatim.openstreetmap.org/search",
+                params={
+                    "q": q_nom,
+                    "format": "jsonv2",
+                    "addressdetails": 1,
+                    "limit": 1,
+                    "accept-language": "es",
+                },
+                headers=headers_http,
+                timeout=10,
+            ).json()
+            if isinstance(nom_s, list) and nom_s:
+                top = nom_s[0]
+                dir_fmt = _formatear_direccion_nominatim_mx(top.get("address", {}))
+                if not dir_fmt:
+                    dir_fmt = top.get("display_name", texto)
+                return {"url_maps": url_generada, "direccion": dir_fmt}
+        except Exception:
+            continue
 
     return {"url_maps": url_generada, "direccion": texto}
 
@@ -275,7 +375,7 @@ def _generar_plantilla_excel_bytes(marca_activa, todas_las_marcas):
         ("Fecha de Término (AAAA-MM-DD) *:", fecha_sugerida, "Si es de 1 día, pon la misma fecha de inicio"),
         ("Horario del Evento:", "10:00 AM a 06:00 PM", "Horario operativo del evento"),
         ("Enlace de Google Maps:", "", "Pega aquí el link de Google Maps de la ubicación"),
-        ("Dirección Completa Escrita:", "", "Si pegas el link arriba, el sistema intentará completarla automáticamente"),
+        ("Dirección Completa Escrita:", "", "Si pegas el link arriba, el sistema jalará la dirección escrita automáticamente"),
         ("Meta de Ventas Proyectadas (Unidades):", 0, "Número entero de unidades proyectadas"),
         ("Objetivo del Evento:", "", "Ej. Generar 80 cotizaciones en piso y cerrar 15 unidades"),
         ("Alcance y Detalles Generales:", "", "Ej. Carpa exterior, exhibición de gama, registro de prospectos"),
@@ -645,18 +745,18 @@ def _generar_html_brief(ev):
     ubicacion_html = ""
     if direccion_completa or url_maps:
         link_tag = (
-            f"<a href='{url_maps}' target='_blank' style='color:#1D4ED8; font-weight:700; text-decoration:underline;'>Abrir en Google Maps ↗</a>"
+            f"<div style='margin-top:6px;'><a href='{url_maps}' target='_blank' style='color:#1D4ED8; font-weight:700; text-decoration:underline;'>🗺️ Abrir ubicación en Google Maps ↗</a></div>"
             if url_maps else ""
         )
         ubicacion_html = f"""
         <div class="location-banner">
             <div style="font-size:11px; font-weight:800; color:#1E3A8A; text-transform:uppercase; letter-spacing:0.6px; margin-bottom:4px;">
-                📍 Ubicación del Evento
+                📍 Dirección y Ubicación del Evento
             </div>
-            <div style="font-size:14px; font-weight:600; color:#0F172A; margin-bottom:4px;">
+            <div style="font-size:14.5px; font-weight:700; color:#0F172A; line-height:1.45;">
                 {direccion_completa or 'Dirección escrita pendiente de capturar'}
             </div>
-            <div style="font-size:12.5px;">{link_tag}</div>
+            {link_tag}
         </div>
         """
 
@@ -1022,8 +1122,8 @@ def _generar_html_brief_talento(ev, item_talento):
     direccion_completa = str(ev.get("direccion_completa", "")).strip() or "Dirección por confirmar con coordinación"
 
     boton_maps_html = (
-        f"<a href='{url_maps}' target='_blank' class='maps-btn'>🗺️ Abrir Ubicación en Google Maps ↗</a>"
-        if url_maps else "<span style='color:#64748B; font-size:12.5px;'>Solicitar enlace de ubicación a coordinación</span>"
+        f"<div style='margin-top:10px;'><a href='{url_maps}' target='_blank' class='maps-btn'>🗺️ Abrir Ubicación en Google Maps ↗</a></div>"
+        if url_maps else "<div style='margin-top:6px; color:#64748B; font-size:12.5px;'>Solicitar enlace de ubicación a coordinación</div>"
     )
 
     req_talento = str(item_talento.get("requerimientos_talento", "")).strip()
@@ -1123,7 +1223,6 @@ def _generar_html_brief_talento(ev, item_talento):
         }}
         .maps-btn {{
             display: inline-block;
-            margin-top: 10px;
             background-color: #1E3A8A;
             color: #FFFFFF;
             text-decoration: none;
@@ -1180,8 +1279,8 @@ def _generar_html_brief_talento(ev, item_talento):
             </div>
 
             <div class="loc-box">
-                <div class="info-title" style="color:#1E3A8A;">📍 Ubicación del Evento</div>
-                <div class="info-val" style="font-size:15px; line-height:1.45;">{direccion_completa}</div>
+                <div class="info-title" style="color:#1E3A8A;">📍 Dirección y Ubicación del Evento</div>
+                <div class="info-val" style="font-size:15.5px; line-height:1.45;">{direccion_completa}</div>
                 {boton_maps_html}
             </div>
 
@@ -1321,7 +1420,7 @@ def _render_editor_checklist_y_presupuesto(db, ev_actual, prefijo_key="int"):
             st.markdown("---")
             st.markdown("#### 🎭 Brief para Talento")
             st.caption(
-                "Arrastra automáticamente la **marca, día, horarios, dirección completa y enlace de Google Maps** del brief principal. "
+                "Arrastra automáticamente la **marca, día, horarios, dirección completa escrita y enlace de Google Maps** del brief principal. "
                 "Oculta presupuestos, costos, dinámicas internas y responsables."
             )
 
@@ -1345,8 +1444,8 @@ def _render_editor_checklist_y_presupuesto(db, ev_actual, prefijo_key="int"):
                         st.markdown(f"**🎭 {tal.get('concepto', 'Talento')}** — Marca: **{marcas_tal_str}**")
                         st.caption(
                             f"📅 **Día:** {rango_tal}  |  ⏰ **Horarios:** {ev_actual.get('horario', 'Por confirmar')}\n\n"
-                            f"📍 **Dirección:** {ev_actual.get('direccion_completa') or '⚠️ Sin dirección escrita (agrégala en Editar Datos Generales)'}\n\n"
-                            f"🗺️ **Maps:** {ev_actual.get('url_maps') or '⚠️ Sin enlace de Google Maps'}"
+                            f"📍 **Dirección escrita:** {ev_actual.get('direccion_completa') or '⚠️ Sin dirección escrita (agrégala en Editar Datos Generales)'}\n\n"
+                            f"🗺️ **Enlace Maps:** {ev_actual.get('url_maps') or '⚠️ Sin enlace de Google Maps'}"
                         )
 
                         req_edit = st.text_area(
@@ -1496,6 +1595,8 @@ def _render_calendario_anual(eventos_marca, marca_activa):
             with st.container(border=True):
                 st.markdown(f"**{ev['nombre']}** ({ev['etapa']})")
                 st.caption(f"📅 {rango} • ⏰ {ev.get('horario', '')}")
+                if ev.get("direccion_completa"):
+                    st.caption(f"📍 {ev['direccion_completa']}")
                 st.caption(f"🏢 Marcas: {', '.join(ev.get('marcas', []))} • 💰 Autorizado: **${ppto_auth:,.2f}** • 🎯 Meta: **{v_unid} u.** • Avance: **{avance}%**")
 
     with c_pas:
@@ -1675,24 +1776,25 @@ def render():
             gm_c1, gm_c2 = st.columns([3.2, 1.2])
             busqueda_maps_new = gm_c1.text_input(
                 "Enlace de Google Maps o búsqueda de lugar:",
-                placeholder="Ej. https://maps.app.goo.gl/... o 'Plaza Cosmopol Coacalco'",
+                placeholder="Ej. https://maps.app.goo.gl/... o 'Circo Volador CDMX'",
                 key="new_ev_maps_query",
             )
             gm_c2.write("")
             gm_c2.write("")
             if gm_c2.button("📍 Jalar Dirección", key="btn_new_ev_maps", use_container_width=True):
                 if busqueda_maps_new.strip():
-                    with st.spinner("Consultando Google Maps y extrayendo dirección..."):
+                    with st.spinner("Consultando Google Maps y jalando dirección escrita..."):
                         res_geo_new = _extraer_info_google_maps(busqueda_maps_new, google_api_key)
                         st.session_state["new_ev_url_maps"] = res_geo_new["url_maps"]
                         if res_geo_new["direccion"]:
                             st.session_state["new_ev_dir_completa"] = res_geo_new["direccion"]
+                        st.rerun()
 
             u_c1, u_c2 = st.columns([1.4, 2.6])
             url_maps_new = u_c1.text_input("Enlace Google Maps:", key="new_ev_url_maps")
             dir_completa_new = u_c2.text_input(
                 "Dirección completa escrita:",
-                placeholder="Calle, número, colonia, municipio/alcaldía, estado, C.P.",
+                placeholder="Ej. Calz. de la Viga 146, Jamaica, Venustiano Carranza, 15800 Ciudad de México, CDMX",
                 key="new_ev_dir_completa",
             )
 
@@ -1895,20 +1997,24 @@ def render():
         gm_ed2.write("")
         if gm_ed2.button("📍 Jalar Dirección de Maps", key=f"btn_ed_maps_{id_ev_activo}", use_container_width=True):
             if ed_maps_in.strip():
-                with st.spinner("Extrayendo dirección completa desde Google Maps..."):
+                with st.spinner("Extrayendo dirección escrita desde Google Maps..."):
                     res_geo_ed = _extraer_info_google_maps(ed_maps_in, google_api_key)
                     ev_actual["url_maps"] = res_geo_ed["url_maps"]
                     if res_geo_ed["direccion"]:
                         ev_actual["direccion_completa"] = res_geo_ed["direccion"]
+                    # Sincronizar keys del session_state para reflejar de inmediato el cambio en pantalla
+                    st.session_state[f"ed_maps_in_{id_ev_activo}"] = ev_actual["url_maps"]
+                    st.session_state[f"ed_dir_comp_{id_ev_activo}"] = ev_actual.get("direccion_completa", "")
                     _persistir_todo(db)
-                    st.success("Dirección actualizada desde Google Maps.")
                     st.rerun()
 
         ev_actual["url_maps"] = ed_maps_in.strip()
+        if f"ed_dir_comp_{id_ev_activo}" not in st.session_state:
+            st.session_state[f"ed_dir_comp_{id_ev_activo}"] = ev_actual.get("direccion_completa", "")
+
         ev_actual["direccion_completa"] = st.text_input(
             "Dirección completa escrita:",
-            value=ev_actual.get("direccion_completa", ""),
-            placeholder="Calle, número, colonia, municipio/alcaldía, estado, C.P.",
+            placeholder="Ej. Calz. de la Viga 146, Jamaica, Venustiano Carranza, 15800 Ciudad de México, CDMX",
             key=f"ed_dir_comp_{id_ev_activo}",
         )
         if ev_actual.get("url_maps"):
