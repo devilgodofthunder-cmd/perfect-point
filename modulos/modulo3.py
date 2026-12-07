@@ -55,10 +55,7 @@ def _es_video(ruta_o_url: str) -> bool:
 
 
 def _clave_orden_numerologico(nombre_archivo: str):
-    """
-    Ordena por numerología natural: 1.png, 2.png, 3.png ... 10.png, 11.png.
-    Si tiene prefijo o sufijo (ej. '1x.png'), extrae el número entero primero.
-    """
+    """Ordena por numerología natural: 1.png, 2.png, 3.png ... 10.png, 11.png."""
     base = os.path.splitext(os.path.basename(str(nombre_archivo)))[0].strip()
     match_num = re.search(r"(\d+)", base)
     if match_num:
@@ -335,8 +332,27 @@ def render():
     if "m3_panel_activo" not in st.session_state:
         st.session_state.m3_panel_activo = None
 
+    # CSS para diferenciar el 4to botón ("Importar Excel / Sheets") en tono naranja/ámbar
+    st.markdown(
+        """
+        <style>
+        div[data-testid="stHorizontalBlock"]:has(button[kind="secondary"]) > div[data-testid="column"]:nth-of-type(4) button {
+            border-color: #f59e0b !important;
+            color: #fbbf24 !important;
+            background-color: rgba(245, 158, 11, 0.10) !important;
+        }
+        div[data-testid="stHorizontalBlock"]:has(button[kind="secondary"]) > div[data-testid="column"]:nth-of-type(4) button:hover {
+            border-color: #fbbf24 !important;
+            background-color: rgba(245, 158, 11, 0.22) !important;
+            color: #ffffff !important;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
     # =========================================================================
-    # BARRA DE BOTONES PRINCIPALES (ESTILO LIMPIO Y SEPARADO)
+    # BARRA DE BOTONES PRINCIPALES (VERDE = RECOMENDADO | NARANJA = RESPALDO EXCEL)
     # =========================================================================
     p_act = st.session_state.m3_panel_activo
     b1, b2, b3, b4 = st.columns(4, gap="small")
@@ -361,12 +377,14 @@ def render():
 
     with b4:
         lbl_4 = "▾ 📊 Importar Excel / Sheets" if p_act == "sheets" else "📊 Importar Excel / Sheets"
-        if st.button(lbl_4, key=f"btn_m3_sh_{marca}", use_container_width=True):
+        if st.button(lbl_4, key=f"btn_m3_sh_{marca}", use_container_width=True, help="Opción alternativa / respaldo externo"):
             st.session_state.m3_panel_activo = None if p_act == "sheets" else "sheets"
             st.rerun()
 
+    st.caption("🟢 **Flujo recomendado (Sincronización directa):** Conecta tus redes y usa Carga por Numerología o Post Individual. &nbsp;|&nbsp; 🟠 **Alternativa externa:** Importar Excel / Sheets.")
+
     # =========================================================================
-    # PANEL 1: INTEGRACIONES DE REDES SOCIALES (FB + IG ACTIVOS | RESTO PRÓXIMAMENTE)
+    # PANEL 1: INTEGRACIONES DE REDES SOCIALES (CON ENLACES DIRECTOS PARA OBTENER IDs/TOKENS)
     # =========================================================================
     if st.session_state.m3_panel_activo == "redes":
         with st.container(border=True):
@@ -389,18 +407,53 @@ def render():
                 with st.container(border=True):
                     st.markdown("#### 🎵 TikTok")
                     st.caption("🚧 **Próximamente**")
+                    st.link_button("🔑 Portal TikTok", "https://developers.tiktok.com/", use_container_width=True)
             with r_c4:
                 with st.container(border=True):
                     st.markdown("#### ▶️ YouTube")
                     st.caption("🚧 **Próximamente**")
+                    st.link_button("🔑 Google Cloud", "https://console.cloud.google.com/apis/library/youtube.googleapis.com", use_container_width=True)
             with r_c5:
                 with st.container(border=True):
                     st.markdown("#### 🎯 Google Ads")
                     st.caption("🚧 **Próximamente**")
+                    st.link_button("🔑 API Center", "https://ads.google.com/aw/apicenter", use_container_width=True)
 
             st.markdown("---")
             st.markdown("##### ⚙️ Configuración Meta Business Suite (Facebook & Instagram)")
-            st.caption("Usa el mismo Access Token de Meta Graph API con permisos `pages_manage_posts` e `instagram_content_publish`.")
+
+            # Botones directos para sacar Page ID, Instagram ID y Access Token
+            lk_c1, lk_c2, lk_c3 = st.columns(3, gap="small")
+            with lk_c1:
+                st.link_button(
+                    "📘 Sacar Facebook Page ID ↗",
+                    "https://www.facebook.com/pages/?category=your_pages",
+                    use_container_width=True,
+                    help="Entra a tu Página > Información > Transparencia de la página para copiar el Identificador de la página.",
+                )
+            with lk_c2:
+                st.link_button(
+                    "📸 Sacar Instagram Business ID ↗",
+                    "https://business.facebook.com/settings/instagram-accounts",
+                    use_container_width=True,
+                    help="En Meta Business Suite > Cuentas de Instagram, copia el ID numérico que aparece debajo del nombre de tu cuenta.",
+                )
+            with lk_c3:
+                st.link_button(
+                    "🔑 Generar Meta Access Token ↗",
+                    "https://developers.facebook.com/tools/explorer/",
+                    use_container_width=True,
+                    help="En Graph API Explorer selecciona tu App, marca permisos pages_manage_posts e instagram_content_publish y haz clic en Generate Access Token.",
+                )
+
+            with st.expander("📖 Guía rápida: ¿Cómo copiar cada dato en 30 segundos?", expanded=False):
+                st.markdown(
+                    """
+                    1. **Facebook Page ID:** Abre tu página de Facebook → ve a **Información** → **Transparencia de la página** → copia el número de **Identificador de la página** (ej. `103719365811152`).
+                    2. **Instagram Business ID:** Abre **Meta Business Suite → Configuración → Cuentas de Instagram** (o consulta `me/accounts?fields=instagram_business_account` en Graph API Explorer) y copia el ID numérico (ej. `17841457221702933`).
+                    3. **Meta Graph Access Token:** Entra al enlace **Generar Meta Access Token**, elige tu aplicación de Meta, activa los permisos `pages_manage_posts`, `pages_read_engagement`, `instagram_basic` e `instagram_content_publish`, haz clic en **Generate Access Token** y pégalo abajo.
+                    """
+                )
 
             mc1, mc2, mc3 = st.columns([1.4, 1.4, 1.8])
             pid_in = mc1.text_input("📘 Facebook Page ID:", value=cred_marca.get("page_id_fb", ""), placeholder="Ej. 103719365811152", key=f"m3_fb_id_{marca}")
@@ -441,7 +494,6 @@ def render():
                 key=f"up_num_cal_{marca}",
             )
 
-            # Vista previa del orden numérico detectado antes de generar
             if archivos_subidos:
                 ordenados_preview = sorted(archivos_subidos, key=lambda f: _clave_orden_numerologico(f.name))
                 nombres_detectados = [f"#{_extraer_numero_visible(f.name)} ({f.name})" for f in ordenados_preview]
@@ -605,12 +657,12 @@ def render():
                 st.rerun()
 
     # =========================================================================
-    # PANEL 4: IMPORTAR DESDE EXCEL / GOOGLE SHEETS (OPCIÓN RESPALDO)
+    # PANEL 4: IMPORTAR DESDE EXCEL / GOOGLE SHEETS (ALTERNATIVA NARANJA)
     # =========================================================================
     if st.session_state.m3_panel_activo == "sheets":
         with st.container(border=True):
             st.markdown("#### 📊 Importar Parrilla desde Excel (.xlsx) o Google Sheets")
-            st.caption("Usa esta opción si ya tienes una parrilla armada en hoja de cálculo o Google Sheets.")
+            st.warning("Opción alternativa: Úsala si un cliente o colaborador externo ya tiene su parrilla armada en hoja de cálculo. Para máxima velocidad y control, se recomienda el flujo directo en verde.")
 
             s_col1, s_col2 = st.columns(2)
             with s_col1:
@@ -691,7 +743,6 @@ def render():
         st.info("Aún no hay publicaciones programadas. Usa **🔢 Carga por Numerología** para subir tus imágenes (`1, 2, 3...`) y generar tu calendario automático.")
         return
 
-    # Métricas rápidas de estado
     total_posts = len(posts_marca)
     pendientes_cnt = sum(1 for p in posts_marca if str(p.get("ESTADO", "")).lower() == "pendiente")
     publicados_cnt = sum(1 for p in posts_marca if str(p.get("ESTADO", "")).lower() == "publicado")
@@ -703,7 +754,6 @@ def render():
     m3.metric("✅ Publicados", publicados_cnt)
     m4.metric("⚠️ Con Error", errores_cnt)
 
-    # Filtro rápido por estado
     filtro_est = st.radio(
         "Filtrar tabla por estado:",
         ["Todos", "Pendiente", "Publicado", "Borrador", "Error API"],
@@ -716,7 +766,6 @@ def render():
         if filtro_est == "Todos" or str(p.get("ESTADO", "")).lower() == filtro_est.lower()
     ]
 
-    # Tabla estructurada estilo Disparador
     filas_tabla = []
     for p in posts_filtrados:
         est = p.get("ESTADO", "Pendiente")
@@ -734,7 +783,6 @@ def render():
 
     st.dataframe(pd.DataFrame(filas_tabla), use_container_width=True, hide_index=True)
 
-    # Botones de exportación y limpieza masiva
     ex1, ex2 = st.columns([2, 1])
     buf_xl = io.BytesIO()
     with pd.ExcelWriter(buf_xl, engine="openpyxl") as writer:
