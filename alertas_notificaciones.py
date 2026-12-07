@@ -69,11 +69,12 @@ def _parsear_dt_programada(prog_str):
 
 def obtener_alertas_cuenta(id_cuenta):
     todas = _cargar_json(ALERTAS_POR_CUENTA_FILE, {})
-    if id_cuenta not in todas or not isinstance(todas[id_cuenta], dict):
-        todas[id_cuenta] = {"activas": [], "archivadas": []}
+    clave = id_cuenta or "default"
+    if clave not in todas or not isinstance(todas[clave], dict):
+        todas[clave] = {"activas": [], "archivadas": []}
         _guardar_json(ALERTAS_POR_CUENTA_FILE, todas)
-    todas[id_cuenta].setdefault("activas", [])
-    todas[id_cuenta].setdefault("archivadas", [])
+    todas[clave].setdefault("activas", [])
+    todas[clave].setdefault("archivadas", [])
     return todas
 
 
@@ -348,25 +349,21 @@ def _render_caja_resolucion_o_postergacion(alerta, idx_sufijo):
         return
 
     if st.session_state.get("alerta_resolviendo_id") == aid:
-        st.markdown(
-            """<div style="background:rgba(12,24,24,0.96); border:1px solid #10f5d2; border-radius:12px; padding:10px 12px; margin:6px 0;">""",
-            unsafe_allow_html=True,
-        )
-        nota_txt = st.text_input(
-            "¿Cómo se resolvió?",
-            placeholder="Ej. Ya le llamé a Juan",
-            key=f"inp_res_{aid}_{idx_sufijo}",
-        )
-        c1, c2 = st.columns(2, gap="small")
-        with c1:
-            if st.button("Confirmar", key=f"btn_conf_res_{aid}_{idx_sufijo}", use_container_width=True):
-                _resolver_alerta_por_id(aid, nota_resolucion=nota_txt)
-                st.rerun()
-        with c2:
-            if st.button("Cancelar", key=f"btn_canc_res_{aid}_{idx_sufijo}", use_container_width=True):
-                st.session_state.alerta_resolviendo_id = None
-                st.rerun()
-        st.markdown("</div>", unsafe_allow_html=True)
+        with st.container(border=True):
+            nota_txt = st.text_input(
+                "¿Cómo se resolvió?",
+                placeholder="Ej. Ya le llamé a Juan",
+                key=f"inp_res_{aid}_{idx_sufijo}",
+            )
+            c1, c2 = st.columns(2, gap="small")
+            with c1:
+                if st.button("Confirmar", key=f"btn_conf_res_{aid}_{idx_sufijo}", use_container_width=True):
+                    _resolver_alerta_por_id(aid, nota_resolucion=nota_txt)
+                    st.rerun()
+            with c2:
+                if st.button("Cancelar", key=f"btn_canc_res_{aid}_{idx_sufijo}", use_container_width=True):
+                    st.session_state.alerta_resolviendo_id = None
+                    st.rerun()
 
     if st.session_state.get("alerta_postergando_id") == aid:
         with st.container(border=True):
@@ -420,23 +417,24 @@ def render_aviso_flotante_luminoso():
                 border-color: {hex_c};
             }}
             50% {{
-                transform: translateY(-4px);
-                box-shadow: 0 0 30px {glow_c}, 0 0 54px {bg_c}, 0 18px 40px rgba(0,0,0,0.85);
+                transform: translateY(-3px);
+                box-shadow: 0 0 28px {glow_c}, 0 0 52px {bg_c}, 0 18px 40px rgba(0,0,0,0.85);
                 border-color: #ffffff;
             }}
         }}
-        .pp-letrero-flotante {{
+        .pp-letrero-flotante-header {{
             position: fixed;
-            bottom: 20px;
+            bottom: 118px;
             right: 20px;
             width: 365px;
             max-width: calc(100vw - 32px);
-            background: rgba(8, 13, 15, 0.97);
+            background: rgba(8, 13, 15, 0.98);
             border: 2px solid {hex_c};
+            border-bottom: none;
             border-left: 8px solid {hex_c};
-            border-radius: 16px;
-            padding: 14px 16px;
-            z-index: 99999;
+            border-radius: 16px 16px 0 0;
+            padding: 12px 15px 8px 15px;
+            z-index: 99998;
             animation: ppFlotanteLuminoso 1.5s ease-in-out infinite;
         }}
         .pp-letrero-badge {{
@@ -449,82 +447,84 @@ def render_aviso_flotante_luminoso():
             background: {bg_c};
             padding: 2px 9px;
             border-radius: 999px;
-            margin-bottom: 6px;
+            margin-bottom: 5px;
         }}
         </style>
-        <div class="pp-letrero-flotante">
+        <div class="pp-letrero-flotante-header">
             <div class="pp-letrero-badge">PERFECT POINT • {"VIDEOLLAMADA" if es_videollamada else nv.upper()} • {aviso.get("hora", "")}</div>
-            <div style="font-weight:800; font-size:0.96rem; color:#ffffff;">{aviso.get("titulo", "")}</div>
-            <div style="font-size:0.84rem; color:#e2e8f0; margin-top:4px;">{aviso.get("cuerpo", "")}</div>
+            <div style="font-weight:800; font-size:0.95rem; color:#ffffff;">{aviso.get("titulo", "")}</div>
+            <div style="font-size:0.83rem; color:#e2e8f0; margin-top:4px;">{aviso.get("cuerpo", "")}</div>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
-    if es_videollamada:
-        puede_accionar = usuario_puede_accionar_videollamada()
-        c_unir, c_cerrar = st.columns(2, gap="small")
-        with c_unir:
-            if puede_accionar and url_vid:
-                st.link_button("🚀 Unirse", url_vid, use_container_width=True)
-            else:
-                st.button("🔒 Unirse", key=f"flot_vid_lock_{aid}", disabled=True, use_container_width=True)
-        with c_cerrar:
-            if st.button("✖ Ocultar", key=f"flot_vid_hide_{aid}", use_container_width=True):
-                st.session_state.aviso_lateral_activo = None
-                st.rerun()
-        return
-
-    if aid:
-        b1, b2 = st.columns(2, gap="small")
-        with b1:
-            if st.button("✅ Resolver", key=f"flot_res_{aid}", use_container_width=True):
-                st.session_state.alerta_resolviendo_id = aid
-                st.session_state.alerta_postergando_id = None
-                st.rerun()
-        with b2:
-            if st.button("⏱️ Postergar", key=f"flot_pos_{aid}", use_container_width=True):
-                st.session_state.alerta_postergando_id = aid
-                st.session_state.alerta_resolviendo_id = None
-                st.rerun()
-
-        if st.session_state.get("alerta_resolviendo_id") == aid:
-            nota_flot = st.text_input(
-                "¿Cómo se resolvió?",
-                placeholder="Ej. Ya le llamé a Juan",
-                key=f"flot_nota_{aid}",
-            )
-            fc1, fc2 = st.columns(2, gap="small")
-            with fc1:
-                if st.button("Confirmar", key=f"flot_conf_{aid}", use_container_width=True):
-                    _resolver_alerta_por_id(aid, nota_resolucion=nota_flot)
+    with st.container(border=True):
+        st.caption("Acciones del aviso en pantalla:")
+        if es_videollamada:
+            puede_accionar = usuario_puede_accionar_videollamada()
+            c_unir, c_cerrar = st.columns(2, gap="small")
+            with c_unir:
+                if puede_accionar and url_vid:
+                    st.link_button("🚀 Unirse", url_vid, use_container_width=True)
+                else:
+                    st.button("🔒 Unirse", key=f"flot_vid_lock_{aid}", disabled=True, use_container_width=True)
+            with c_cerrar:
+                if st.button("✖ Ocultar", key=f"flot_vid_hide_{aid}", use_container_width=True):
+                    st.session_state.aviso_lateral_activo = None
                     st.rerun()
-            with fc2:
-                if st.button("Cancelar", key=f"flot_canc_{aid}", use_container_width=True):
+            return
+
+        if aid:
+            b1, b2 = st.columns(2, gap="small")
+            with b1:
+                if st.button("✅ Resolver", key=f"flot_res_{aid}", use_container_width=True):
+                    st.session_state.alerta_resolviendo_id = aid
+                    st.session_state.alerta_postergando_id = None
+                    st.rerun()
+            with b2:
+                if st.button("⏱️ Postergar", key=f"flot_pos_{aid}", use_container_width=True):
+                    st.session_state.alerta_postergando_id = aid
                     st.session_state.alerta_resolviendo_id = None
                     st.rerun()
 
-        if st.session_state.get("alerta_postergando_id") == aid:
-            st.markdown(
-                """<div class="pp-monito-dialog">
+            if st.session_state.get("alerta_resolviendo_id") == aid:
+                nota_flot = st.text_input(
+                    "¿Cómo se resolvió?",
+                    placeholder="Ej. Ya le llamé a Juan",
+                    key=f"flot_nota_{aid}",
+                )
+                fc1, fc2 = st.columns(2, gap="small")
+                with fc1:
+                    if st.button("Confirmar", key=f"flot_conf_{aid}", use_container_width=True):
+                        _resolver_alerta_por_id(aid, nota_resolucion=nota_flot)
+                        st.rerun()
+                with fc2:
+                    if st.button("Cancelar", key=f"flot_canc_{aid}", use_container_width=True):
+                        st.session_state.alerta_resolviendo_id = None
+                        st.rerun()
+
+            if st.session_state.get("alerta_postergando_id") == aid:
+                st.markdown(
+                    """<div class="pp-monito-dialog">
 <div class="pp-monito-avatar">🤖</div>
 <div class="pp-monito-bubble">Ya no postergues¡¡ Debes avanzar</div>
 </div>""",
-                unsafe_allow_html=True,
-            )
-            fp1, fp2, fp3 = st.columns(3, gap="small")
-            with fp1:
-                if st.button("+30 min", key=f"flot_pos30_{aid}", use_container_width=True):
-                    _postergar_alerta_por_id(aid, minutos=30)
-                    st.rerun()
-            with fp2:
-                if st.button("+1 hora", key=f"flot_pos60_{aid}", use_container_width=True):
-                    _postergar_alerta_por_id(aid, minutos=60)
-                    st.rerun()
-            with fp3:
-                if st.button("Cancelar", key=f"flot_canc_pos_{aid}", use_container_width=True):
-                    st.session_state.alerta_postergando_id = None
-                    st.rerun()
+                    unsafe_allow_html=True,
+                )
+                fp1, fp2, fp3 = st.columns(3, gap="small")
+                with fp1:
+                    if st.button("+30 min", key=f"flot_pos30_{aid}", use_container_width=True):
+                        _postergar_alerta_por_id(aid, minutos=30)
+                        st.rerun()
+                with fp2:
+                    if st.button("+1 hora", key=f"flot_pos60_{aid}", use_container_width=True):
+                        _postergar_alerta_por_id(aid, minutos=60)
+                        st.rerun()
+                with fp3:
+                    if st.button("Cancelar", key=f"flot_canc_pos_{aid}", use_container_width=True):
+                        st.session_state.alerta_postergando_id = None
+                        st.rerun()
 
 
 @st.fragment(run_every="10s")
