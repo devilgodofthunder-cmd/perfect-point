@@ -2,7 +2,7 @@ import base64
 import json
 import os
 import urllib.parse
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 import streamlit as st
 
@@ -14,6 +14,7 @@ from alertas_notificaciones import (
     vigilante_tiempo_real_alertas,
 )
 from equipo_permisos import render_seccion_equipo_permisos
+from planes_pagos import DIAS_PRUEBA_GRATIS, render_vitrina_planes_y_pagos
 from videollamada_equipo import (
     convocar_videollamada_equipo,
     render_aviso_centro_videollamada,
@@ -70,6 +71,7 @@ FUNCIONES_COLOR = {
     "🎪 eventos": "#f59e0b",
     "📊 dashboards": "#22c55e",
     "📁 almacen creativo": "#f472b6",
+    "💎 planes y pagos": "#38bdf8",
     "👥 equipo y permisos": "#eab308",
     "🔐 admin de cuentas": "#fb7185",
 }
@@ -348,7 +350,7 @@ def aplicar_estilos_pre_app():
 .block-container {
     padding-top: 3.4rem;
     padding-bottom: 3rem;
-    max-width: 1180px;
+    max-width: 1220px;
 }
 .stButton > button,
 .stFormSubmitButton > button,
@@ -717,12 +719,16 @@ def render_guia_holograma_3d():
 def render_portada_acceso_directo():
     render_encabezado_grande()
 
-    col_l, col_c, col_r = st.columns([1.2, 2.6, 1.2])
-    with col_c:
-        st.markdown('<div class="pp-card-panel">', unsafe_allow_html=True)
-        tab_login, tab_registro = st.tabs(["🔑 Iniciar Sesión en PERFECT POINT", "✨ Crear Cuenta Nueva (Administrador)"])
+    st.markdown('<div class="pp-card-panel">', unsafe_allow_html=True)
+    tab_login, tab_registro, tab_planes = st.tabs([
+        "🔑 Iniciar Sesión en PERFECT POINT",
+        "✨ Crear Cuenta Nueva (12 Días Gratis)",
+        "💎 Planes, Precios y Formas de Pago",
+    ])
 
-        with tab_login:
+    with tab_login:
+        _, col_m1, _ = st.columns([1, 2.2, 1])
+        with col_m1:
             st.caption("Ingresa directamente con el correo y contraseña asignados a tu usuario.")
             with st.form("form_login_directo_pp"):
                 correo_in = st.text_input("Correo electrónico", placeholder="usuario@tumarca.com")
@@ -750,16 +756,18 @@ def render_portada_acceso_directo():
                         else:
                             st.error("Correo o contraseña incorrectos. Verifica los datos compartidos por tu administrador.")
 
-        with tab_registro:
+    with tab_registro:
+        _, col_m2, _ = st.columns([1, 2.2, 1])
+        with col_m2:
             st.caption(
-                "Para clientes nuevos de **PERFECT POINT**. "
-                "El plan base incluye **3 usuarios** (tu Administrador + 2 usuarios de equipo)."
+                f"Para clientes nuevos de **PERFECT POINT**. Incluye **{DIAS_PRUEBA_GRATIS} días de prueba gratis** "
+                "y **3 usuarios base** (tu Administrador + 2 usuarios de equipo)."
             )
             with st.form("form_crear_admin_nuevo"):
                 nombre = st.text_input("Nombre del Administrador o Agencia", placeholder="Ej. Luis / Mi Agencia")
                 correo = st.text_input("Correo electrónico", placeholder="admin@tumarca.com")
                 password = st.text_input("Contraseña", type="password", placeholder="Crea una contraseña")
-                crear_cta = st.form_submit_button("Crear Cuenta y Entrar", use_container_width=True)
+                crear_cta = st.form_submit_button("Crear Cuenta y Comenzar Prueba Gratis", use_container_width=True)
 
                 if crear_cta:
                     c_limpio = correo.strip().lower()
@@ -779,9 +787,10 @@ def render_portada_acceso_directo():
                         if usr_existe or correo_duplicado:
                             st.error("Ese correo ya está registrado. Inicia sesión en la pestaña 'Iniciar Sesión'.")
                         else:
-                            id_nueva = f"cta-{int(datetime.now().timestamp())}"
+                            ahora_dt = datetime.now()
+                            id_nueva = f"cta-{int(ahora_dt.timestamp())}"
                             admin_perfil = {
-                                "id": f"usr-admin-{int(datetime.now().timestamp())}",
+                                "id": f"usr-admin-{int(ahora_dt.timestamp())}",
                                 "nombre": n_limpio,
                                 "correo": correo.strip(),
                                 "password": p_limpio,
@@ -796,6 +805,12 @@ def render_portada_acceso_directo():
                                 "id_cuenta": id_nueva,
                                 "admin_nombre": n_limpio,
                                 "admin_correo": correo.strip(),
+                                "estado_suscripcion": "prueba",
+                                "plan_id": "business",
+                                "ciclo_pago": "mensual",
+                                "setup_pro_monto": 0.0,
+                                "fecha_creacion": ahora_dt.strftime("%Y-%m-%d %H:%M:%S"),
+                                "fecha_fin_prueba": (ahora_dt + timedelta(days=DIAS_PRUEBA_GRATIS)).strftime("%Y-%m-%d %H:%M:%S"),
                                 "usuarios_actuales": 1,
                                 "limite_usuarios": MAX_USUARIOS_PLAN_BASICO,
                                 "usuarios": [admin_perfil],
@@ -816,16 +831,23 @@ def render_portada_acceso_directo():
                             st.session_state.seccion_activa = FUNCIONES_BASE[0]
                             st.rerun()
 
-        st.markdown("</div>", unsafe_allow_html=True)
+    with tab_planes:
+        render_vitrina_planes_y_pagos(
+            cargar_json_fn=cargar_json,
+            guardar_json_fn=guardar_json,
+            archivo_cuentas=REGISTRO_COMPRADORES_FILE,
+        )
+
+    st.markdown("</div>", unsafe_allow_html=True)
 
 
 def obtener_secciones_usuario(usuario, es_super_admin):
     if es_super_admin:
-        return list(FUNCIONES_BASE) + ["👥 equipo y permisos", "🔐 admin de cuentas"]
+        return list(FUNCIONES_BASE) + ["💎 planes y pagos", "👥 equipo y permisos", "🔐 admin de cuentas"]
 
     rol = usuario.get("rol", "Usuario")
     if rol == "Administrador":
-        return list(FUNCIONES_BASE) + ["👥 equipo y permisos"]
+        return list(FUNCIONES_BASE) + ["💎 planes y pagos", "👥 equipo y permisos"]
 
     permisos = usuario.get("permisos", [])
     validos = [p for p in FUNCIONES_BASE if p in permisos]
@@ -1145,7 +1167,16 @@ def render_centro_funciones():
     st.divider()
 
     seleccion = st.session_state.seccion_activa
-    if seleccion == "👥 equipo y permisos":
+    if seleccion == "💎 planes y pagos":
+        cta_actual = obtener_cuenta_por_id(st.session_state.id_cuenta_activa) if st.session_state.id_cuenta_activa else None
+        render_vitrina_planes_y_pagos(
+            cargar_json_fn=cargar_json,
+            guardar_json_fn=guardar_json,
+            archivo_cuentas=REGISTRO_COMPRADORES_FILE,
+            cuenta_activa=cta_actual,
+            guardar_cuenta_fn=guardar_cuenta_actualizada,
+        )
+    elif seleccion == "👥 equipo y permisos":
         render_seccion_equipo_permisos(
             cargar_json_fn=cargar_json,
             guardar_cuenta_fn=guardar_cuenta_actualizada,
