@@ -1,7 +1,5 @@
 import io
-import json
 import math
-from pathlib import Path
 import pandas as pd
 import streamlit as st
 from PIL import Image
@@ -9,7 +7,6 @@ from google import genai
 from google.genai import types
 from storage import guardar_datos
 
-# --- INSTRUCCIÓN OCULTA (NO VISIBLE EN LA INTERFAZ) ---
 INSTRUCCION_OCULTA_EXPERTO = """
 Actúa como un Director Creativo Ejecutivo, Estratega Senior de Marketing y Especialista en Producción Audiovisual con IA.
 Antes de generar cualquier prompt o copy, analiza profundamente el rubro, giro comercial y contexto implícito en el Prompt Maestro del usuario:
@@ -39,20 +36,9 @@ DEFAULTS_PROMPTS_MAESTROS = {
 
 
 def _persistir_todo(db):
-    """Guarda en storage y respalda en disco local para evitar pérdida de datos."""
+    """Guarda exclusivamente en el archivo aislado de la cuenta activa."""
     try:
-        guardar_datos(db)
-    except Exception:
-        pass
-
-    try:
-        serializado = json.dumps(dict(db), ensure_ascii=False, indent=2)
-        with open("datos_marketing.json", "w", encoding="utf-8") as f:
-            f.write(serializado)
-        backup_dir = Path.home() / ".perfect_point_data"
-        backup_dir.mkdir(parents=True, exist_ok=True)
-        with open(backup_dir / "datos_marketing.json", "w", encoding="utf-8") as f:
-            f.write(serializado)
+        guardar_datos(dict(db))
     except Exception:
         pass
 
@@ -92,7 +78,7 @@ def render():
     marca = db["marca_activa"]
     st.subheader(f"🎨 Creación de Contenido — {marca}")
 
-    if "datos_contenido" not in db:
+    if "datos_contenido" not in db or not isinstance(db["datos_contenido"], dict):
         db["datos_contenido"] = {}
 
     if marca not in db["datos_contenido"]:
@@ -112,9 +98,6 @@ def render():
     if "m2_config_abierta" not in st.session_state:
         st.session_state.m2_config_abierta = None
 
-    # =========================================================================
-    # SECCIÓN 1: CONFIGURA TUS PROMPTS (BOTONES LIMPIOS)
-    # =========================================================================
     st.markdown("### 1. Configura tus prompts")
     st.caption("Define y guarda las reglas base de identidad visual y estilo de redacción de esta marca.")
 
@@ -131,7 +114,6 @@ def render():
             st.session_state.m2_config_abierta = None if cfg_act == "copy" else "copy"
             st.rerun()
 
-    # --- EDITOR PROMPT MAESTRO IMÁGENES ---
     if st.session_state.m2_config_abierta == "img":
         with st.container(border=True):
             st.markdown("**🖼️ Prompt Maestro — Imágenes**")
@@ -161,7 +143,6 @@ def render():
                 st.success(f"Prompt Maestro de Imágenes guardado para {marca}.")
                 st.rerun()
 
-    # --- EDITOR PROMPT MAESTRO COPYS ---
     if st.session_state.m2_config_abierta == "copy":
         with st.container(border=True):
             st.markdown("**✍️ Prompt Maestro — Copys**")
@@ -193,9 +174,6 @@ def render():
 
     st.markdown("---")
 
-    # =========================================================================
-    # SECCIÓN 2: NAVEGACIÓN POR APARTADOS INDEPENDIENTES (BOTONES)
-    # =========================================================================
     v_act = st.session_state.m2_vista_activa
     nv1, nv2, nv3 = st.columns(3, gap="medium")
     with nv1:
@@ -216,9 +194,6 @@ def render():
 
     st.write("")
 
-    # =========================================================================
-    # APARTADO A: SOLO PROMPTS PARA IMÁGENES
-    # =========================================================================
     if st.session_state.m2_vista_activa == "imagenes":
         with st.container(border=True):
             st.markdown("#### 🖼️ Generador de Prompts para Imágenes")
@@ -241,9 +216,9 @@ def render():
             ic3.write("")
             ic3.write("")
             if ic3.button("💡 Buscar inspiración", key=f"btn_insp_img_{marca}", use_container_width=True):
-                api_key = db.get("gemini_api_key")
+                api_key = str(db.get("gemini_api_key", "")).strip()
                 if not api_key:
-                    st.warning("⚠️ Configura tu API Key de IA para buscar inspiración.")
+                    st.warning("⚠️ Ingresa tu propia API Key de Gemini en el panel izquierdo para buscar inspiración.")
                 else:
                     with st.spinner("Buscando ideas visuales para tu marca..."):
                         try:
@@ -261,11 +236,11 @@ def render():
                 st.caption("⚡ Solicitud masiva: se procesará en lotes automáticos para entregarte todos los prompts sin recortes.")
 
             if st.button("✨ Generar Prompts de Imagen", type="primary", key=f"btn_gen_only_img_{marca}", use_container_width=True):
-                api_key = db.get("gemini_api_key")
+                api_key = str(db.get("gemini_api_key", "")).strip()
                 pm_img_guardado = datos_marca.get("prompt_maestro_img", "").strip()
 
                 if not api_key:
-                    st.warning("⚠️ El servicio de Inteligencia Artificial no tiene configurada la clave GEMINI_API_KEY.")
+                    st.warning("⚠️ Configura tu propia API Key de Gemini en el panel izquierdo.")
                 elif not pm_img_guardado:
                     st.warning("Primero guarda tu Prompt Maestro de Imágenes en 'Configura tus prompts'.")
                 else:
@@ -340,11 +315,7 @@ def render():
                 st.markdown("#### 🖼️ Prompts de Imagen Generados")
                 st.markdown(res_img_txt)
 
-    # =========================================================================
-    # APARTADO B: SOLO COPYS + GESTOR DE LINKS GUARDADOS
-    # =========================================================================
     elif st.session_state.m2_vista_activa == "copys":
-        # --- BLOQUE DE LINKS GUARDADOS PARA COPYS ---
         with st.container(border=True):
             st.markdown("#### 🔗 Links guardados para tus Copys")
             st.caption("Guarda tus enlaces frecuentes (WhatsApp `wa.me`, ubicación Maps, página web, catálogo) para insertarlos automáticamente en tus copys.")
@@ -387,7 +358,6 @@ def render():
             else:
                 st.info("Aún no tienes links guardados para esta marca.")
 
-        # --- GENERADOR EXCLUSIVO DE COPYS ---
         with st.container(border=True):
             st.markdown("#### ✍️ Generador de Copys")
             st.caption("Define cuántos copys necesitas, su enfoque o promoción y los enlaces seleccionados arriba se integrarán en el texto.")
@@ -409,9 +379,9 @@ def render():
             cc3.write("")
             cc3.write("")
             if cc3.button("💡 Buscar inspiración", key=f"btn_insp_copy_{marca}", use_container_width=True):
-                api_key = db.get("gemini_api_key")
+                api_key = str(db.get("gemini_api_key", "")).strip()
                 if not api_key:
-                    st.warning("⚠️ Configura tu API Key de IA para buscar inspiración.")
+                    st.warning("⚠️ Ingresa tu propia API Key de Gemini en el panel izquierdo para buscar inspiración.")
                 else:
                     with st.spinner("Buscando ganchos y promociones..."):
                         try:
@@ -429,11 +399,11 @@ def render():
                 st.caption("⚡ Solicitud masiva: se procesará en lotes automáticos para entregarte todos los copys sin recortes.")
 
             if st.button("✨ Generar Copys con Enlaces", type="primary", key=f"btn_gen_only_copy_{marca}", use_container_width=True):
-                api_key = db.get("gemini_api_key")
+                api_key = str(db.get("gemini_api_key", "")).strip()
                 pm_copy_guardado = datos_marca.get("prompt_maestro_copy", "").strip()
 
                 if not api_key:
-                    st.warning("⚠️ El servicio de Inteligencia Artificial no tiene configurada la clave GEMINI_API_KEY.")
+                    st.warning("⚠️ Configura tu propia API Key de Gemini en el panel izquierdo.")
                 elif not pm_copy_guardado:
                     st.warning("Primero guarda tu Prompt Maestro de Copys en 'Configura tus prompts'.")
                 else:
@@ -516,9 +486,6 @@ def render():
                 st.markdown("#### ✍️ Copys Generados")
                 st.markdown(res_copy_txt)
 
-    # =========================================================================
-    # APARTADO C: CONVERTIDOR DE IMAGEN A PROMPT DE VIDEO
-    # =========================================================================
     elif st.session_state.m2_vista_activa == "video":
         with st.container(border=True):
             st.markdown("#### 🎬 Convertidor de Imagen a Prompt de Video")
@@ -550,9 +517,9 @@ def render():
                     )
 
                     if st.button("🎬 Generar Prompt de Video", type="primary", key=f"btn_gen_vid_{marca}", use_container_width=True):
-                        api_key = db.get("gemini_api_key")
+                        api_key = str(db.get("gemini_api_key", "")).strip()
                         if not api_key:
-                            st.warning("⚠️ El servicio de Inteligencia Artificial no tiene configurada la clave GEMINI_API_KEY.")
+                            st.warning("⚠️ Configura tu propia API Key de Gemini en el panel izquierdo.")
                         else:
                             with st.spinner("Analizando composición visual y diseñando dirección de cámara..."):
                                 try:

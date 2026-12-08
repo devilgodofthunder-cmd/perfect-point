@@ -12,22 +12,43 @@ CARPETA_USUARIOS = BASE_DIR / "datos_usuarios"
 CARPETA_USUARIOS.mkdir(exist_ok=True)
 ARCHIVO_CUENTAS = CARPETA_USUARIOS / "registro_cuentas.json"
 ARCHIVO_LEGACY = BASE_DIR / "datos_marketing.json"
+BACKUP_LEGACY = Path.home() / ".perfect_point_data" / "datos_marketing.json"
 
 DIAS_DEMO_DEFAULT = 12
 CORREO_ADMIN_PRINCIPAL = "contacto@pointgridmx.com"
+CUENTA_SUPER_ADMIN_ID = "cta-super-admin-equipo"
+
+
+def estructura_marca_limpia() -> dict:
+    return {
+        "presupuestos": [],
+        "gastos": [],
+        "contenidos": [],
+        "parrilla": [],
+        "eventos": [],
+        "resultados": [],
+        "archivos": [],
+        "logo_b64": None,
+    }
+
 
 DATOS_POR_DEFECTO = {
     "gemini_api_key": "",
     "marcas": {
-        "Mi Marca": {"grupo": "General", "enlace": ""}
+        "Mi Marca": estructura_marca_limpia(),
     },
     "marca_activa": "Mi Marca",
-    "datos_presupuesto": {
-        "Mi Marca": {
-            "conceptos": [],
-            "gastos_reales": []
-        }
-    }
+    "datos_presupuesto": {},
+    "stock_inventario": {},
+    "datos_contenido": {},
+    "calendario_nativo": {},
+    "config_calendario": {},
+    "config_resultados": {},
+    "almacen_creativo": {
+        "top5_curado": {},
+        "prospeccion_eventos_ia": {},
+        "boveda_items": [],
+    },
 }
 
 
@@ -41,7 +62,6 @@ def obtener_api_key_servidor() -> str:
 
 
 def obtener_admin_emails() -> list[str]:
-    """Lee correos administradores desde st.secrets['ADMIN_EMAILS'] o entorno, incluyendo al admin principal."""
     raw = ""
     try:
         if "ADMIN_EMAILS" in st.secrets:
@@ -63,11 +83,23 @@ def generar_user_id(email: str) -> str:
     return hashlib.sha256(clean.encode("utf-8")).hexdigest()[:16]
 
 
+def es_cuenta_super_admin(user_id: str | None = None) -> bool:
+    uid = user_id or st.session_state.get("id_cuenta_activa", "")
+    if uid in (CUENTA_SUPER_ADMIN_ID, "super-admin-global"):
+        return True
+    if st.session_state.get("es_super_admin_plataforma", False):
+        return True
+    return False
+
+
 def obtener_user_id_actual() -> str:
     try:
+        cta_id = st.session_state.get("id_cuenta_activa", "")
+        if cta_id:
+            return str(cta_id)
         uid = st.session_state.get("auth_user_id", "")
         if uid:
-            return uid
+            return str(uid)
         ukey = st.session_state.get("auth_user_key", "invitado")
         return generar_user_id(ukey)
     except Exception:
@@ -75,7 +107,7 @@ def obtener_user_id_actual() -> str:
 
 
 def obtener_carpeta_media_usuario(subcarpeta: str, user_id: str | None = None) -> str:
-    """Crea y devuelve una subcarpeta aislada por usuario para archivos multimedia y adjuntos."""
+    """Crea y devuelve una subcarpeta aislada por cuenta para archivos multimedia y adjuntos."""
     uid = user_id or obtener_user_id_actual()
     ruta = BASE_DIR / subcarpeta / uid
     ruta.mkdir(parents=True, exist_ok=True)
@@ -109,10 +141,6 @@ def guardar_registro_cuentas(registro: dict) -> None:
 
 
 def autenticar_o_registrar_usuario(nombre_usuario: str, email: str) -> dict:
-    """
-    Registra una cuenta nueva con demo gratuita o recupera la existente.
-    Si es el primer administrador y existe datos_marketing.json, migra sus datos automáticamente.
-    """
     email_norm = str(email).strip().lower()
     nombre_clean = str(nombre_usuario).strip()
     uid = generar_user_id(email_norm)
@@ -134,19 +162,9 @@ def autenticar_o_registrar_usuario(nombre_usuario: str, email: str) -> dict:
             "plan": "admin" if es_admin else "demo",
             "estatus": "activo",
             "expira_el": (ahora + timedelta(days=3650)).isoformat() if es_admin else vence_demo.isoformat(),
-            "notas_admin": ""
+            "notas_admin": "",
         }
         guardar_registro_cuentas(registro)
-
-        # Si el administrador entra por primera vez y existe datos_marketing.json, migrarlo
-        archivo_u = obtener_archivo_usuario(uid)
-        if es_admin and ARCHIVO_LEGACY.exists() and not archivo_u.exists():
-            try:
-                with open(ARCHIVO_LEGACY, "r", encoding="utf-8") as f_leg:
-                    datos_leg = json.load(f_leg)
-                guardar_datos(datos_leg, user_id=uid)
-            except Exception:
-                pass
     else:
         if nombre_clean:
             usuarios[uid]["nombre"] = nombre_clean
@@ -160,7 +178,6 @@ def autenticar_o_registrar_usuario(nombre_usuario: str, email: str) -> dict:
 
 
 def verificar_estado_suscripcion(user_id: str) -> dict:
-    """Evalúa si el usuario tiene acceso activo (admin, demo vigente o plan pagado vigente)."""
     registro = cargar_registro_cuentas()
     info = registro["usuarios"].get(user_id)
     if not info:
@@ -188,10 +205,9 @@ def verificar_estado_suscripcion(user_id: str) -> dict:
             "acceso_permitido": True,
             "motivo": "Vigente",
             "dias_restantes": dias_rest,
-            "info": info
+            "info": info,
         }
 
-    # Si venció, actualizar estatus a vencido
     if info.get("estatus") != "vencido":
         info["estatus"] = "vencido"
         guardar_registro_cuentas(registro)
@@ -200,12 +216,11 @@ def verificar_estado_suscripcion(user_id: str) -> dict:
         "acceso_permitido": False,
         "motivo": "Periodo de prueba o suscripción vencida",
         "dias_restantes": 0,
-        "info": info
+        "info": info,
     }
 
 
 def actualizar_suscripcion_usuario(user_id: str, nuevo_plan: str, dias_vigencia: int, estatus: str = "activo", notas: str = "") -> bool:
-    """Permite al administrador activar planes pagados, extender demos o suspender cuentas."""
     registro = cargar_registro_cuentas()
     if user_id not in registro["usuarios"]:
         return False
@@ -219,7 +234,6 @@ def actualizar_suscripcion_usuario(user_id: str, nuevo_plan: str, dias_vigencia:
 
 
 def listar_todos_los_user_ids() -> list[str]:
-    """Devuelve todos los IDs de usuario con archivo guardado para tareas en segundo plano."""
     ids = []
     for p in CARPETA_USUARIOS.glob("user_*.json"):
         uid = p.stem.replace("user_", "")
@@ -229,31 +243,70 @@ def listar_todos_los_user_ids() -> list[str]:
 
 
 # =============================================================================
-# LECTURA Y ESCRITURA AISLADA POR USUARIO
+# LECTURA Y ESCRITURA ESTRICTAMENTE AISLADA POR CUENTA
 # =============================================================================
-def cargar_datos(user_id: str | None = None):
-    archivo = obtener_archivo_usuario(user_id)
+def cargar_datos(user_id: str | None = None) -> dict:
+    uid = user_id or obtener_user_id_actual()
+    archivo = obtener_archivo_usuario(uid)
+    es_sa = es_cuenta_super_admin(uid)
+
+    # Si es el Superadministrador y aún no tiene archivo propio, migrar su datos_marketing.json intacto
+    if es_sa and not archivo.exists():
+        for candidato_legacy in (ARCHIVO_LEGACY, BACKUP_LEGACY):
+            if candidato_legacy.exists():
+                try:
+                    with open(candidato_legacy, "r", encoding="utf-8") as f_leg:
+                        datos_leg = json.load(f_leg)
+                    if isinstance(datos_leg, dict) and datos_leg:
+                        if not datos_leg.get("gemini_api_key"):
+                            datos_leg["gemini_api_key"] = obtener_api_key_servidor()
+                        guardar_datos(datos_leg, user_id=uid)
+                        return datos_leg
+                except Exception:
+                    pass
+
+    # Si es cualquier otro usuario/lead nuevo, crear entorno 100% limpio y sin API Key compartida
     if not archivo.exists():
         datos = copy.deepcopy(DATOS_POR_DEFECTO)
-        datos["gemini_api_key"] = obtener_api_key_servidor()
-        guardar_datos(datos, user_id=user_id)
+        datos["gemini_api_key"] = obtener_api_key_servidor() if es_sa else ""
+        guardar_datos(datos, user_id=uid)
         return datos
 
     try:
         with open(archivo, "r", encoding="utf-8") as f:
             datos = json.load(f)
-        datos["gemini_api_key"] = obtener_api_key_servidor()
+        if not isinstance(datos, dict):
+            datos = copy.deepcopy(DATOS_POR_DEFECTO)
+
+        if es_sa:
+            if not datos.get("gemini_api_key"):
+                datos["gemini_api_key"] = obtener_api_key_servidor()
+        else:
+            # Cada usuario usa exclusivamente la API Key que él mismo guardó en su cuenta
+            datos["gemini_api_key"] = str(datos.get("gemini_api_key", "")).strip()
         return datos
     except Exception:
         datos = copy.deepcopy(DATOS_POR_DEFECTO)
-        datos["gemini_api_key"] = obtener_api_key_servidor()
+        datos["gemini_api_key"] = obtener_api_key_servidor() if es_sa else ""
         return datos
 
 
-def guardar_datos(datos, user_id: str | None = None):
-    archivo = obtener_archivo_usuario(user_id)
-    datos_a_guardar = copy.deepcopy(datos)
-    # Nunca guardar la API Key del servidor dentro de los JSON de usuarios
-    datos_a_guardar["gemini_api_key"] = ""
+def guardar_datos(datos: dict, user_id: str | None = None) -> None:
+    uid = user_id or obtener_user_id_actual()
+    archivo = obtener_archivo_usuario(uid)
+    datos_a_guardar = copy.deepcopy(dict(datos))
+    datos_a_guardar["gemini_api_key"] = str(datos_a_guardar.get("gemini_api_key", "")).strip()
+
     with open(archivo, "w", encoding="utf-8") as f:
-        json.dump(datos_a_guardar, f, ensure_ascii=False, indent=4)
+        json.dump(datos_a_guardar, f, ensure_ascii=False, indent=2)
+
+    # Mantener respaldo del Superadministrador únicamente en su propio respaldo
+    if es_cuenta_super_admin(uid):
+        try:
+            with open(ARCHIVO_LEGACY, "w", encoding="utf-8") as f_sa:
+                json.dump(datos_a_guardar, f_sa, ensure_ascii=False, indent=2)
+            BACKUP_LEGACY.parent.mkdir(parents=True, exist_ok=True)
+            with open(BACKUP_LEGACY, "w", encoding="utf-8") as f_bk:
+                json.dump(datos_a_guardar, f_bk, ensure_ascii=False, indent=2)
+        except Exception:
+            pass

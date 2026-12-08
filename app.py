@@ -15,20 +15,20 @@ from alertas_notificaciones import (
 )
 from equipo_permisos import render_seccion_equipo_permisos
 from planes_pagos import DIAS_PRUEBA_GRATIS, render_vitrina_planes_y_pagos
+from storage import cargar_datos, guardar_datos, estructura_marca_limpia
 from videollamada_equipo import (
     convocar_videollamada_equipo,
     render_aviso_centro_videollamada,
 )
 
 st.set_page_config(
-    page_title="PERFECT POINT | Point Grid Media Agency",
+    page_title="PERFECT POINT | Gestión de Marketing",
     page_icon="🎯",
     layout="wide",
     initial_sidebar_state="collapsed",
 )
 
 REGISTRO_COMPRADORES_FILE = "cuentas_clientes_pp.json"
-DATOS_MARKETING_FILE = "datos_marketing.json"
 BACKUP_DIR = Path.home() / ".perfect_point_data"
 MAX_USUARIOS_PLAN_BASICO = 3
 
@@ -117,16 +117,7 @@ PASOS_GUIA_3D = [
 
 
 def estructura_marca_vacia():
-    return {
-        "presupuestos": [],
-        "gastos": [],
-        "contenidos": [],
-        "parrilla": [],
-        "eventos": [],
-        "resultados": [],
-        "archivos": [],
-        "logo_b64": None,
-    }
+    return estructura_marca_limpia()
 
 
 def img_a_base64(ruta):
@@ -186,7 +177,11 @@ def url_soporte_whatsapp():
 
 
 def asegurar_db_en_session():
-    datos_guardados = cargar_json(DATOS_MARKETING_FILE, {})
+    cta_id = st.session_state.get("id_cuenta_activa")
+    if not cta_id:
+        return
+
+    datos_guardados = cargar_datos(cta_id)
     if not isinstance(datos_guardados, dict):
         datos_guardados = {}
 
@@ -197,29 +192,20 @@ def asegurar_db_en_session():
         def __setattr__(self, name, value):
             self[name] = value
 
-    if "db" not in st.session_state or not isinstance(st.session_state.db, dict):
+    # Si cambió la cuenta activa o no hay db en sesión, cargar exclusivamente la de esta cuenta
+    if (
+        "db" not in st.session_state
+        or not isinstance(st.session_state.db, dict)
+        or st.session_state.get("_db_owner_cuenta") != cta_id
+    ):
         st.session_state.db = _DBStore(datos_guardados)
-    else:
-        db_actual = st.session_state.db
-        if datos_guardados.get("marcas"):
-            if not db_actual.get("marcas"):
-                db_actual["marcas"] = datos_guardados["marcas"]
-            else:
-                for m_nombre, m_data in datos_guardados["marcas"].items():
-                    if m_nombre not in db_actual["marcas"]:
-                        db_actual["marcas"][m_nombre] = m_data
-                    elif isinstance(m_data, dict) and isinstance(db_actual["marcas"][m_nombre], dict):
-                        if not db_actual["marcas"][m_nombre].get("logo_b64") and m_data.get("logo_b64"):
-                            db_actual["marcas"][m_nombre]["logo_b64"] = m_data["logo_b64"]
-        if not db_actual.get("gemini_api_key") and datos_guardados.get("gemini_api_key"):
-            db_actual["gemini_api_key"] = datos_guardados["gemini_api_key"]
-        st.session_state.db = _DBStore(db_actual)
+        st.session_state._db_owner_cuenta = cta_id
 
     db = st.session_state.db
 
     if "marcas" not in db or not isinstance(db["marcas"], dict) or not db["marcas"]:
         db["marcas"] = {
-            "Point Grid Media Agency": estructura_marca_vacia(),
+            "Mi Marca": estructura_marca_vacia(),
         }
     else:
         for nombre_m, data_m in db["marcas"].items():
@@ -250,12 +236,10 @@ def asegurar_db_en_session():
     if "gemini_api_key" not in db:
         db["gemini_api_key"] = datos_guardados.get("gemini_api_key", "")
 
-    guardar_json(DATOS_MARKETING_FILE, dict(db))
+    guardar_datos(dict(db), user_id=cta_id)
 
 
 def inicializar_estado_limpio_por_sesion():
-    asegurar_db_en_session()
-
     for clave, valor_def in [
         ("usuario_activo", None),
         ("id_cuenta_activa", None),
@@ -282,6 +266,9 @@ def inicializar_estado_limpio_por_sesion():
     ]:
         if clave not in st.session_state:
             st.session_state[clave] = valor_def
+
+    if st.session_state.usuario_activo and st.session_state.id_cuenta_activa:
+        asegurar_db_en_session()
 
 
 def autenticar_usuario_directo(correo_in, pass_in):
@@ -660,7 +647,7 @@ def render_encabezado_grande():
 <div>{logo_img}</div>
 <div class="pp-anim-titulo">
 <p class="pp-brand-heading">PERFECT POINT</p>
-<p class="pp-brand-sub">Point Grid Media Agency • Gestión de Marketing Multi-Marca</p>
+<p class="pp-brand-sub">CRM y Gestión de Marketing Multi-Marca</p>
 </div>
 </div>"""
     st.markdown(html, unsafe_allow_html=True)
@@ -720,10 +707,9 @@ def render_portada_acceso_directo():
     render_encabezado_grande()
 
     st.markdown('<div class="pp-card-panel">', unsafe_allow_html=True)
-    tab_login, tab_registro, tab_planes = st.tabs([
+    tab_login, tab_registro = st.tabs([
         "🔑 Iniciar Sesión en PERFECT POINT",
         "✨ Crear Cuenta Nueva (12 Días Gratis)",
-        "💎 Planes, Precios y Formas de Pago",
     ])
 
     with tab_login:
@@ -741,6 +727,8 @@ def render_portada_acceso_directo():
                     else:
                         usr_ok, cta_id, es_sa = autenticar_usuario_directo(correo_in, pass_in)
                         if usr_ok:
+                            if "db" in st.session_state:
+                                del st.session_state["db"]
                             st.session_state.usuario_activo = usr_ok
                             st.session_state.id_cuenta_activa = cta_id
                             st.session_state.es_super_admin_plataforma = es_sa
@@ -752,6 +740,7 @@ def render_portada_acceso_directo():
                             st.session_state.paso_guia_3d = 0
                             permitidos = obtener_secciones_usuario(usr_ok, es_sa)
                             st.session_state.seccion_activa = permitidos[0] if permitidos else FUNCIONES_BASE[0]
+                            asegurar_db_en_session()
                             st.rerun()
                         else:
                             st.error("Correo o contraseña incorrectos. Verifica los datos compartidos por tu administrador.")
@@ -760,11 +749,11 @@ def render_portada_acceso_directo():
         _, col_m2, _ = st.columns([1, 2.2, 1])
         with col_m2:
             st.caption(
-                f"Para clientes nuevos de **PERFECT POINT**. Incluye **{DIAS_PRUEBA_GRATIS} días de prueba gratis** "
+                f"Crea tu espacio de trabajo en **PERFECT POINT**. Incluye **{DIAS_PRUEBA_GRATIS} días de prueba gratis** "
                 "y **3 usuarios base** (tu Administrador + 2 usuarios de equipo)."
             )
             with st.form("form_crear_admin_nuevo"):
-                nombre = st.text_input("Nombre del Administrador o Agencia", placeholder="Ej. Luis / Mi Agencia")
+                nombre = st.text_input("Nombre del Administrador o Agencia", placeholder="Ej. Mi Marca / Mi Agencia")
                 correo = st.text_input("Correo electrónico", placeholder="admin@tumarca.com")
                 password = st.text_input("Contraseña", type="password", placeholder="Crea una contraseña")
                 crear_cta = st.form_submit_button("Crear Cuenta y Comenzar Prueba Gratis", use_container_width=True)
@@ -820,6 +809,8 @@ def render_portada_acceso_directo():
                             cuentas_existentes.append(nueva_cuenta)
                             guardar_json(REGISTRO_COMPRADORES_FILE, cuentas_existentes)
 
+                            if "db" in st.session_state:
+                                del st.session_state["db"]
                             st.session_state.usuario_activo = admin_perfil
                             st.session_state.id_cuenta_activa = id_nueva
                             st.session_state.es_super_admin_plataforma = False
@@ -829,14 +820,8 @@ def render_portada_acceso_directo():
                             st.session_state.guia_holo_3d_abierta = True
                             st.session_state.paso_guia_3d = 0
                             st.session_state.seccion_activa = FUNCIONES_BASE[0]
+                            asegurar_db_en_session()
                             st.rerun()
-
-    with tab_planes:
-        render_vitrina_planes_y_pagos(
-            cargar_json_fn=cargar_json,
-            guardar_json_fn=guardar_json,
-            archivo_cuentas=REGISTRO_COMPRADORES_FILE,
-        )
 
     st.markdown("</div>", unsafe_allow_html=True)
 
@@ -973,6 +958,10 @@ def render_topbar_usuario_y_fondos():
             st.link_button("💬 Soporte WA", url_soporte_whatsapp(), use_container_width=True)
         with s7:
             if st.button("Salir", use_container_width=True):
+                if "db" in st.session_state:
+                    del st.session_state["db"]
+                if "_db_owner_cuenta" in st.session_state:
+                    del st.session_state["_db_owner_cuenta"]
                 st.session_state.usuario_activo = None
                 st.session_state.id_cuenta_activa = None
                 st.session_state.es_super_admin_plataforma = False
@@ -990,12 +979,13 @@ def _activar_marca_en_db(db, nombre_marca):
     st.session_state.confirmar_borrar_marca = False
     for k in ("presupuestos", "gastos", "contenidos", "parrilla", "eventos", "resultados", "archivos"):
         db[k] = db["marcas"][nombre_marca][k]
-    guardar_json(DATOS_MARKETING_FILE, dict(db))
+    guardar_datos(dict(db), user_id=st.session_state.get("id_cuenta_activa"))
 
 
 def render_panel_izquierdo_config_y_marcas():
     asegurar_db_en_session()
     db = st.session_state.db
+    cta_id = st.session_state.get("id_cuenta_activa")
 
     st.markdown('<div class="pp-panel-box">', unsafe_allow_html=True)
     st.markdown("### ⚙️ Configuración y Marcas")
@@ -1005,11 +995,11 @@ def render_panel_izquierdo_config_y_marcas():
         "Ingresa tu API Key:",
         value=api_actual,
         type="password",
-        key="input_gemini_key",
+        key=f"input_gemini_key_{cta_id}",
     )
     if st.button("💾 Guardar Token", key="btn_guardar_token", use_container_width=True):
         db["gemini_api_key"] = api_input.strip()
-        guardar_json(DATOS_MARKETING_FILE, dict(db))
+        guardar_datos(dict(db), user_id=cta_id)
         st.rerun()
 
     st.markdown('<div class="pp-token-legend">Consigue tu API Key aquí:</div>', unsafe_allow_html=True)
@@ -1026,9 +1016,9 @@ def render_panel_izquierdo_config_y_marcas():
         st.link_button("DeepSeek", ENLACES_TOKENS_IA[3][1], use_container_width=True)
 
     if db.get("gemini_api_key"):
-        st.success("IA conectada globalmente")
+        st.success("IA conectada en tu cuenta")
     else:
-        st.caption("Sin token guardado aún")
+        st.caption("Ingresa tu propia API Key de Gemini para activar funciones de IA")
 
     st.divider()
     st.markdown("**🏷️ Gestión de Marcas**")
@@ -1040,7 +1030,7 @@ def render_panel_izquierdo_config_y_marcas():
         "Marca activa:",
         marcas_keys,
         index=idx_m,
-        key="sel_marca_activa_panel",
+        key=f"sel_marca_activa_panel_{cta_id}",
     )
     if marca_elegida != db.get("marca_activa"):
         _activar_marca_en_db(db, marca_elegida)
@@ -1060,19 +1050,19 @@ def render_panel_izquierdo_config_y_marcas():
         logo_edit_file = st.file_uploader(
             "Subir nuevo logo (PNG/JPG)",
             type=["png", "jpg", "jpeg", "webp"],
-            key=f"up_logo_edit_{marca_actual}",
+            key=f"up_logo_edit_{cta_id}_{marca_actual}",
         )
         if st.button("💾 Actualizar logo de marca", key="btn_guardar_logo_marca_act", use_container_width=True):
             b64_nuevo = archivo_subido_a_base64(logo_edit_file)
             if b64_nuevo:
                 db["marcas"][marca_actual]["logo_b64"] = b64_nuevo
-                guardar_json(DATOS_MARKETING_FILE, dict(db))
+                guardar_datos(dict(db), user_id=cta_id)
                 st.rerun()
             else:
                 st.warning("Selecciona una imagen primero.")
         if logo_marca_actual and st.button("🗑️ Quitar logo de marca", key="btn_quitar_logo_marca_act", use_container_width=True):
             db["marcas"][marca_actual]["logo_b64"] = None
-            guardar_json(DATOS_MARKETING_FILE, dict(db))
+            guardar_datos(dict(db), user_id=cta_id)
             st.rerun()
 
     if len(db["marcas"]) > 1:
@@ -1095,11 +1085,11 @@ def render_panel_izquierdo_config_y_marcas():
                     st.rerun()
 
     st.divider()
-    nueva_marca = st.text_input("Crear nueva marca:", key="input_nueva_marca")
+    nueva_marca = st.text_input("Crear nueva marca:", key=f"input_nueva_marca_{cta_id}")
     logo_nueva_file = st.file_uploader(
         "Logo de la nueva marca (opcional)",
         type=["png", "jpg", "jpeg", "webp"],
-        key="up_logo_nueva_marca",
+        key=f"up_logo_nueva_marca_{cta_id}",
     )
     if st.button("➕ Crear / Enlazar Marca", key="btn_guardar_marca", use_container_width=True):
         limpia = nueva_marca.strip()

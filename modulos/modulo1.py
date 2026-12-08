@@ -1,7 +1,4 @@
-import json
-import os
 from datetime import datetime
-from pathlib import Path
 import streamlit as st
 import pandas as pd
 from google import genai
@@ -9,20 +6,9 @@ from storage import guardar_datos
 
 
 def _persistir_todo(db):
-    """Guarda en storage y respalda en disco local para evitar pérdida de datos."""
+    """Guarda exclusivamente en el archivo aislado de la cuenta activa."""
     try:
-        guardar_datos(db)
-    except Exception:
-        pass
-
-    try:
-        serializado = json.dumps(dict(db), ensure_ascii=False, indent=2)
-        with open("datos_marketing.json", "w", encoding="utf-8") as f:
-            f.write(serializado)
-        backup_dir = Path.home() / ".perfect_point_data"
-        backup_dir.mkdir(parents=True, exist_ok=True)
-        with open(backup_dir / "datos_marketing.json", "w", encoding="utf-8") as f:
-            f.write(serializado)
+        guardar_datos(dict(db))
     except Exception:
         pass
 
@@ -78,31 +64,19 @@ def render():
     marca = db["marca_activa"]
     st.subheader(f"💰 Presupuesto Inteligente — {marca}")
 
-    if "datos_presupuesto" not in db:
+    if "datos_presupuesto" not in db or not isinstance(db["datos_presupuesto"], dict):
         db["datos_presupuesto"] = {}
 
     def inicializar_marca(nombre_marca):
-        if nombre_marca not in db["datos_presupuesto"]:
+        if nombre_marca not in db["datos_presupuesto"] or not isinstance(db["datos_presupuesto"][nombre_marca], dict):
             db["datos_presupuesto"][nombre_marca] = {
-                "conceptos": [
-                    {
-                        "Concepto": "Pauta Digital (Meta/Google)",
-                        "Frecuencia": "Mensual",
-                        "Monto_Periodo": 6000.0,
-                        "Presupuesto_Mensual": 6000.0,
-                        "Presupuesto_Anual": 72000.0,
-                    },
-                    {
-                        "Concepto": "Producción Audiovisual",
-                        "Frecuencia": "Trimestral",
-                        "Monto_Periodo": 10500.0,
-                        "Presupuesto_Mensual": 3500.0,
-                        "Presupuesto_Anual": 42000.0,
-                    },
-                ],
+                "conceptos": [],
                 "gastos_reales": [],
             }
             _persistir_todo(db)
+        else:
+            db["datos_presupuesto"][nombre_marca].setdefault("conceptos", [])
+            db["datos_presupuesto"][nombre_marca].setdefault("gastos_reales", [])
         _asegurar_stock_marca(db, nombre_marca)
 
     inicializar_marca(marca)
@@ -125,7 +99,7 @@ def render():
             st.success("Concepto restaurado exitosamente.")
             st.rerun()
 
-    # --- BARRA DE BOTONES PRINCIPALES ATRACTIVOS ---
+    # --- BARRA DE BOTONES PRINCIPALES ---
     panel_act = st.session_state.m1_panel_activo
     b1, b2, b3 = st.columns(3, gap="medium")
     with b1:
@@ -217,7 +191,6 @@ def render():
 
             archivo = st.file_uploader("Subir comprobante (opcional):", type=["pdf", "png", "jpg", "jpeg"], key="m1_pago_file")
 
-            # --- OPCIÓN DE SUMAR A STOCK (CONECTADO CON MÓDULO 4 EVENTOS) ---
             op_c1, op_c2 = st.columns(2)
             sumar_stock = op_c1.checkbox("📦 Sumar este pago a Stock disponible (Eventos)", value=False, key="m1_chk_stock")
             dividir_gasto = op_c2.checkbox("🤝 Compartir este gasto con otras marcas", value=False, key="m1_chk_dividir")
@@ -330,9 +303,9 @@ def render():
     if st.session_state.m1_panel_activo == "ia":
         with st.container(border=True):
             st.markdown("#### 🤖 Auditoría Financiera con Gemini")
-            api_key = db.get("gemini_api_key")
+            api_key = str(db.get("gemini_api_key", "")).strip()
             if not api_key:
-                st.warning("⚠️ Configura tu API Key de IA en el panel izquierdo para ejecutar el análisis.")
+                st.warning("⚠️ Configura tu propia API Key de Gemini en el panel izquierdo para ejecutar el análisis.")
             else:
                 if st.button("🚀 Ejecutar análisis financiero ahora", key="btn_run_gemini_fin", use_container_width=True):
                     with st.spinner("Gemini está evaluando los ciclos y anticipos de pago..."):
@@ -406,7 +379,7 @@ def render():
                     _persistir_todo(db)
                     st.rerun()
         else:
-            st.info("No hay conceptos presupuestados.")
+            st.info("No hay conceptos presupuestados aún. Usa '📝 Proyección' para crear el primero.")
 
     with t2:
         st.write("### Historial de Pagos y Comprobantes")
