@@ -20,6 +20,8 @@ except ImportError:
 from google import genai
 from storage import guardar_datos
 
+META_API_VERSION = "v21.0"
+
 MESES_ES_MAP = {
     "enero": 1, "febrero": 2, "marzo": 3, "abril": 4,
     "mayo": 5, "junio": 6, "julio": 7, "agosto": 8,
@@ -109,10 +111,28 @@ def _clave_orden_mes(etiqueta_mes):
 def _limpiar_numero(valor):
     if valor is None or pd.isna(valor):
         return 0.0
+    if isinstance(valor, (int, float)):
+        return float(valor)
     s = str(valor).strip()
     if not s or s.lower() in ("none", "nan", "sin url", "-"):
         return 0.0
-    limpio = re.sub(r"[^0-9.-]", "", s)
+    limpio = re.sub(r"[^0-9.,-]", "", s)
+    if not limpio:
+        return 0.0
+
+    # Normalizar formatos europeos/Latam con coma decimal (ej. 1.500,50 o 1500,50)
+    if "," in limpio and "." in limpio:
+        if limpio.rfind(",") > limpio.rfind("."):
+            limpio = limpio.replace(".", "").replace(",", ".")
+        else:
+            limpio = limpio.replace(",", "")
+    elif "," in limpio:
+        partes_coma = limpio.split(",")
+        if len(partes_coma) == 2 and len(partes_coma[1]) in (1, 2):
+            limpio = limpio.replace(",", ".")
+        else:
+            limpio = limpio.replace(",", "")
+
     try:
         return float(limpio)
     except ValueError:
@@ -335,7 +355,7 @@ def _autodetectar_cuentas_publicitarias_meta(meta_token):
     if not meta_token:
         return []
     try:
-        url = "https://graph.facebook.com/v21.0/me/adaccounts"
+        url = f"https://graph.facebook.com/{META_API_VERSION}/me/adaccounts"
         params = {
             "access_token": meta_token.strip(),
             "fields": "id,name,account_status,currency",
@@ -385,7 +405,7 @@ def _descargar_insights_meta_ads(ad_account_id, access_token, since_str, until_s
     if not acc_clean.startswith("act_"):
         acc_clean = f"act_{acc_clean}"
 
-    url = f"https://graph.facebook.com/v21.0/{acc_clean}/insights"
+    url = f"https://graph.facebook.com/{META_API_VERSION}/{acc_clean}/insights"
     params = {
         "access_token": access_token.strip(),
         "level": "ad",
@@ -443,7 +463,7 @@ def _descargar_insights_organicos_fb_ig(fb_page_id, ig_business_id, access_token
 
     if fb_page_id:
         try:
-            url_fb = f"https://graph.facebook.com/v21.0/{fb_page_id}/posts"
+            url_fb = f"https://graph.facebook.com/{META_API_VERSION}/{fb_page_id}/posts"
             params_fb = {
                 "access_token": access_token,
                 "since": since_str,
@@ -479,7 +499,7 @@ def _descargar_insights_organicos_fb_ig(fb_page_id, ig_business_id, access_token
 
     if ig_business_id:
         try:
-            url_ig = f"https://graph.facebook.com/v21.0/{ig_business_id}/media"
+            url_ig = f"https://graph.facebook.com/{META_API_VERSION}/{ig_business_id}/media"
             params_ig = {
                 "access_token": access_token,
                 "fields": "id,caption,timestamp,like_count,comments_count,media_type",
@@ -1482,6 +1502,7 @@ def render():
         "hoja_secundaria": "",
         "mapeo_columnas": {},
     })
+    crm_manual_marca = cfg["crm_manual_mes"].setdefault(marca_activa, {})
 
     # =========================================================================
     # 1. TARJETAS DE ESTADO VINCULADAS AL MÓDULO 3
@@ -1904,7 +1925,6 @@ def render():
     # 3. CONSOLIDACIÓN DE DATOS POR MES Y RENDERIZADO DE GRÁFICAS
     # =========================================================================
     registros_app = cfg.get("ads_data_app", {}).get(marca_activa, [])
-    crm_manual_marca = cfg.setdefault("crm_manual_mes", {}).setdefault(marca_activa, {})
 
     datos_sheets_embudo = {}
     datos_sheets_cont = {}

@@ -1,10 +1,8 @@
 import io
 import re
 import html as html_lib
-import json
 import uuid
 import calendar
-from pathlib import Path
 from datetime import datetime, date, timedelta
 from urllib.parse import urlparse, parse_qs, unquote, quote_plus
 import requests
@@ -40,20 +38,9 @@ MESES_ES = [
 
 
 def _persistir_todo(db):
-    """Guarda en storage y respalda en disco local para evitar pérdida de datos."""
+    """Guarda exclusivamente en el archivo aislado de la cuenta activa."""
     try:
-        guardar_datos(db)
-    except Exception:
-        pass
-
-    try:
-        serializado = json.dumps(dict(db), ensure_ascii=False, indent=2)
-        with open("datos_marketing.json", "w", encoding="utf-8") as f:
-            f.write(serializado)
-        backup_dir = Path.home() / ".perfect_point_data"
-        backup_dir.mkdir(parents=True, exist_ok=True)
-        with open(backup_dir / "datos_marketing.json", "w", encoding="utf-8") as f:
-            f.write(serializado)
+        guardar_datos(dict(db))
     except Exception:
         pass
 

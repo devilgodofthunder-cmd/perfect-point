@@ -1,11 +1,9 @@
 import io
 import os
 import re
-import json
 import uuid
 import time
 import threading
-from pathlib import Path
 from datetime import datetime, date, timedelta
 from urllib.parse import urlparse, parse_qs
 import requests
@@ -23,20 +21,9 @@ HORARIOS_DEFAULT = ["10:00", "12:00", "15:00", "18:00"]
 
 
 def _persistir_todo(db):
-    """Guarda en storage y respalda en disco local para evitar pérdida de datos."""
+    """Guarda exclusivamente en el archivo aislado de la cuenta activa."""
     try:
-        guardar_datos(db)
-    except Exception:
-        pass
-
-    try:
-        serializado = json.dumps(dict(db), ensure_ascii=False, indent=2)
-        with open("datos_marketing.json", "w", encoding="utf-8") as f:
-            f.write(serializado)
-        backup_dir = Path.home() / ".perfect_point_data"
-        backup_dir.mkdir(parents=True, exist_ok=True)
-        with open(backup_dir / "datos_marketing.json", "w", encoding="utf-8") as f:
-            f.write(serializado)
+        guardar_datos(dict(db))
     except Exception:
         pass
 
@@ -308,14 +295,14 @@ def render():
 
     st.subheader(f"📱 Parrilla de Contenidos — {marca}")
 
-    if "calendario_nativo" not in db:
+    if "calendario_nativo" not in db or not isinstance(db["calendario_nativo"], dict):
         db["calendario_nativo"] = {}
-    if marca not in db["calendario_nativo"]:
+    if marca not in db["calendario_nativo"] or not isinstance(db["calendario_nativo"][marca], list):
         db["calendario_nativo"][marca] = []
 
-    if "config_redes" not in db:
+    if "config_redes" not in db or not isinstance(db["config_redes"], dict):
         db["config_redes"] = {}
-    if marca not in db["config_redes"]:
+    if marca not in db["config_redes"] or not isinstance(db["config_redes"][marca], dict):
         db["config_redes"][marca] = {
             "fb_activo": True,
             "page_id_fb": "",
@@ -332,7 +319,6 @@ def render():
     if "m3_panel_activo" not in st.session_state:
         st.session_state.m3_panel_activo = None
 
-    # CSS para el 4to botón ("Importar Excel / Sheets") en tono violeta/ciruela sobrio (sin gris, azul ni chillante)
     st.markdown(
         """
         <style>
@@ -351,9 +337,6 @@ def render():
         unsafe_allow_html=True,
     )
 
-    # =========================================================================
-    # BARRA DE BOTONES PRINCIPALES (VERDE = RECOMENDADO | VIOLETA = RESPALDO EXCEL)
-    # =========================================================================
     p_act = st.session_state.m3_panel_activo
     b1, b2, b3, b4 = st.columns(4, gap="small")
 
@@ -383,15 +366,11 @@ def render():
 
     st.caption("🟢 **Flujo recomendado (Sincronización directa):** Conecta tus redes y usa Carga por Numerología o Post Individual. &nbsp;|&nbsp; 🟣 **Alternativa externa:** Importar Excel / Sheets.")
 
-    # =========================================================================
-    # PANEL 1: INTEGRACIONES DE REDES SOCIALES (SOLO BOTONES DIRECTOS SIN GUÍA EXPUESTA)
-    # =========================================================================
     if st.session_state.m3_panel_activo == "redes":
         with st.container(border=True):
             st.markdown("#### 🌐 Integraciones de Redes Sociales y Plataformas")
             st.caption("Conecta las cuentas oficiales de esta marca para publicación directa o programada.")
 
-            # Tarjetas visuales de plataformas
             r_c1, r_c2, r_c3, r_c4, r_c5 = st.columns(5, gap="small")
             with r_c1:
                 with st.container(border=True):
@@ -422,7 +401,6 @@ def render():
             st.markdown("---")
             st.markdown("##### ⚙️ Configuración Meta Business Suite (Facebook & Instagram)")
 
-            # Botones directos para abrir el portal correspondiente sin revelar pasos técnicos en pantalla
             lk_c1, lk_c2, lk_c3 = st.columns(3, gap="small")
             with lk_c1:
                 st.link_button(
@@ -464,9 +442,6 @@ def render():
                 st.success("Integraciones guardadas correctamente.")
                 st.rerun()
 
-    # =========================================================================
-    # PANEL 2: CARGA MASIVA POR NUMEROLOGÍA (1, 2, 3, 4, 5...) + CADENCIA DE DÍAS
-    # =========================================================================
     if st.session_state.m3_panel_activo == "lote":
         with st.container(border=True):
             st.markdown("#### 🔢 Carga Masiva Ordenada por Numerología (`1, 2, 3, 4...`)")
@@ -591,9 +566,6 @@ def render():
                     st.success(f"✅ ¡{len(archivos_ordenados)} publicaciones generadas en orden numerológico (cada {salto_dias} día(s))!")
                     st.rerun()
 
-    # =========================================================================
-    # PANEL 3: NUEVA PUBLICACIÓN INDIVIDUAL
-    # =========================================================================
     if st.session_state.m3_panel_activo == "individual":
         with st.container(border=True):
             st.markdown("#### ✍️ Nueva Publicación Individual")
@@ -644,9 +616,6 @@ def render():
                 st.success("Publicación agregada a la parrilla.")
                 st.rerun()
 
-    # =========================================================================
-    # PANEL 4: IMPORTAR DESDE EXCEL / GOOGLE SHEETS (ALTERNATIVA VIOLETA)
-    # =========================================================================
     if st.session_state.m3_panel_activo == "sheets":
         with st.container(border=True):
             st.markdown("#### 📊 Importar Parrilla desde Excel (.xlsx) o Google Sheets")
@@ -721,9 +690,6 @@ def render():
                         except Exception as e:
                             st.error(f"No se pudo leer el Google Sheet: {e}")
 
-    # =========================================================================
-    # TABLERO PRINCIPAL: RESUMEN + TABLA DE PENDIENTES / PUBLICADOS
-    # =========================================================================
     st.markdown("---")
     st.markdown("### 📋 Parrilla de Contenidos")
 

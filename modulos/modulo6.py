@@ -40,7 +40,7 @@ EXTENSIONES_BOVEDA = [
 ]
 
 PALETA_CARPETAS = [
-    ("#0F766E", "#10f5d2"),  # Teal + Turquesa Point Grid
+    ("#0F766E", "#10f5d2"),  # Teal + Turquesa
     ("#D97706", "#FEF3C7"),  # Ámbar
     ("#4F46E5", "#E0E7FF"),  # Índigo
     ("#E11D48", "#FFE4E6"),  # Carmesí
@@ -156,18 +156,21 @@ def _cargar_fuente_pdf(size, bold=False, italic=False):
             "C:/Windows/Fonts/timesi.ttf",
             "C:/Windows/Fonts/segoeuii.ttf",
             "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Italic.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSerif-Italic.ttf",
         ]
     elif bold:
         rutas = [
             "C:/Windows/Fonts/arialbd.ttf",
             "C:/Windows/Fonts/segoeuib.ttf",
             "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
         ]
     else:
         rutas = [
             "C:/Windows/Fonts/segoeui.ttf",
             "C:/Windows/Fonts/arial.ttf",
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
         ]
     for ruta in rutas:
         if os.path.exists(ruta):
@@ -175,7 +178,10 @@ def _cargar_fuente_pdf(size, bold=False, italic=False):
                 return ImageFont.truetype(ruta, size=size)
             except Exception:
                 continue
-    return ImageFont.load_default()
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
 
 
 def _envolver_texto_pil(draw, texto, font, max_width):
@@ -194,6 +200,15 @@ def _envolver_texto_pil(draw, texto, font, max_width):
             linea_actual = palabra
     lineas.append(linea_actual)
     return lineas
+
+
+def _extraer_json_array_ia(texto_ia):
+    limpio = str(texto_ia).strip()
+    limpio = re.sub(r"^```(?:json)?\s*", "", limpio, flags=re.IGNORECASE)
+    limpio = re.sub(r"\s*```$", "", limpio)
+    match = re.search(r"\[.*\]", limpio, flags=re.DOTALL)
+    candidato = match.group(0) if match else limpio
+    return json.loads(candidato)
 
 
 # =============================================================================
@@ -217,7 +232,7 @@ def _dibujar_estrella_4puntas(draw, cx, cy, radio, color):
 def _generar_one_sheet_propuesta_pil(item, marca_activa):
     """
     Crea una lámina ejecutiva de 1 sola hoja (1600 x 900 px) estilo editorial oscuro:
-    - Encabezado con Marca / Año y 3 pilares lógicos (PROPUESTA • ALCANCE • ENTREGABLES)
+    - Encabezado con Marca / Periodo y 3 pilares lógicos (PROPUESTA • ESTRATEGIA • ENTREGABLES)
     - Collage de 3 paneles visuales (fotos subidas o tarjetas de conceptos si no hay fotos)
     - Título principal de alto impacto + subtítulo editorial + resumen ejecutivo y entregables
     """
@@ -225,7 +240,6 @@ def _generar_one_sheet_propuesta_pil(item, marca_activa):
     img = Image.new("RGB", (W, H), "#090A0C")
     draw = ImageDraw.Draw(img)
 
-    # Halos ambientales sutiles (turquesa y dorado apagado)
     overlay_glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d_glow = ImageDraw.Draw(overlay_glow)
     d_glow.ellipse([-120, 620, 420, 1060], fill=(16, 245, 210, 28))
@@ -245,13 +259,12 @@ def _generar_one_sheet_propuesta_pil(item, marca_activa):
 
     titulo_raw = str(item.get("titulo", "PROPUESTA COMERCIAL")).strip()
     categoria_raw = re.sub(r"^[^\w\s]+\s*", "", str(item.get("categoria", "Propuesta"))).strip()
-    mes_raw = str(item.get("mes", "2026")).strip()
+    mes_raw = str(item.get("mes", "")).strip() or f"{MESES_NUM_A_ES[datetime.now().month]} {datetime.now().year}"
     notas_raw = str(item.get("notas", "")).strip() or "Estrategia integral, producción creativa y ejecución comercial diseñada a la medida."
 
     archivos_item = list(item.get("archivos", []))
     enlaces_item = list(item.get("enlaces", []))
 
-    # Cargar hasta 3 imágenes reales del proyecto
     imgs_cargadas = []
     for a_inf in archivos_item:
         ruta_f = a_inf.get("ruta", "")
@@ -264,12 +277,8 @@ def _generar_one_sheet_propuesta_pil(item, marca_activa):
         if len(imgs_cargadas) >= 3:
             break
 
-    # 1. PANELES VISUALES (3 COLUMNAS EDITORIALES)
-    # Panel izquierdo (vertical alto)
     p_izq = (42, 132, 395, 745)
-    # Panel central (vertical protagonista)
     p_cen = (430, 86, 1170, 825)
-    # Panel derecho (vertical lateral)
     p_der = (1205, 132, 1558, 745)
 
     paneles = [
@@ -282,26 +291,21 @@ def _generar_one_sheet_propuesta_pil(item, marca_activa):
         pw, ph = x1 - x0, y1 - y0
         if im_panel is not None:
             im_fit = ImageOps.fit(im_panel, (pw, ph), method=Image.Resampling.LANCZOS)
-            # Oscurecer ligeramente para que resalte la tipografía blanca encima
             dark_layer = Image.new("RGBA", (pw, ph), (9, 10, 12, 105))
             im_comp = Image.alpha_composite(im_fit.convert("RGBA"), dark_layer).convert("RGB")
             img.paste(im_comp, (x0, y0))
             draw.rectangle([x0, y0, x1, y1], outline="#2A313C", width=2)
         else:
             draw.rectangle([x0, y0, x1, y1], fill=bg_col, outline="#262D38", width=2)
-            # Retícula geométrica minimalista cuando no hay foto
             for gx in range(x0 + 36, x1 - 20, 48):
                 draw.line([(gx, y0 + 24), (gx, y1 - 24)], fill="#1A2029", width=1)
             draw.text((x0 + 24, y0 + 26), lbl_fallback, fill="#10f5d2", font=f_sec)
 
-    # Si no hubo fotos, renderizar los conceptos clave dentro de los paneles laterales
     if not imgs_cargadas:
-        # Panel Izquierdo: Objetivo / Concepto
         lineas_izq = _envolver_texto_pil(draw, notas_raw, f_body, (p_izq[2] - p_izq[0]) - 48)
         for idx_l, ln in enumerate(lineas_izq[:14]):
             draw.text((p_izq[0] + 24, p_izq[1] + 74 + idx_l * 28), ln, fill="#CBD5E1", font=f_body)
 
-        # Panel Derecho: Entregables / Archivos / Enlaces
         y_ent = p_der[1] + 74
         if archivos_item:
             for a_i in archivos_item[:6]:
@@ -316,29 +320,31 @@ def _generar_one_sheet_propuesta_pil(item, marca_activa):
         if not archivos_item and not enlaces_item:
             draw.text((p_der[0] + 24, y_ent), "• Presentación Ejecutiva\n• Plan de Acción\n• Métricas y Alcance", fill="#94A3B8", font=f_body)
 
-    # 2. BARRA SUPERIOR EDITORIAL (SIN "HOME" NI MENÚS GENÉRICOS)
+    # 2. BARRA SUPERIOR EDITORIAL
     draw.rectangle([42, 32, W - 42, 86], fill="#090A0C", outline="#3A424E", width=1)
     header_izq = f"{marca_activa.upper()}  /  {mes_raw}"
+    max_izq_w = 880
+    bb_h = draw.textbbox((0, 0), header_izq, font=f_top)
+    if (bb_h[2] - bb_h[0]) > max_izq_w:
+        header_izq = f"{marca_activa[:26].upper()}  /  {mes_raw}"
     draw.text((68, 49), header_izq, fill="#F8FAFC", font=f_top)
 
-    # Conceptos lógicos a la derecha
     conceptos_nav = [
         ("PROPUESTA", True),
         ("ESTRATEGIA", False),
         ("ENTREGABLES", False),
     ]
-    nx = 960
+    nx = 980
     for c_txt, es_dest in conceptos_nav:
         draw.text((nx, 49), c_txt, fill="#10f5d2" if es_dest else "#CBD5E1", font=f_top if es_dest else f_top_reg)
         bb_c = draw.textbbox((0, 0), c_txt, font=f_top)
-        nx += (bb_c[2] - bb_c[0]) + 85
+        nx += (bb_c[2] - bb_c[0]) + 52
 
-    # 3. TITULAR CENTRAL DE ALTO IMPACTO + SUBTÍTULO CALIGRÁFICO
+    # 3. TITULAR CENTRAL DE ALTO IMPACTO + SUBTÍTULO EDITORIAL
     tit_up = titulo_raw.upper()
     font_tit_usar = f_hero if len(tit_up) <= 16 else f_hero_med
     bb_t = draw.textbbox((0, 0), tit_up, font=font_tit_usar)
     tw = bb_t[2] - bb_t[0]
-    # Si aún es muy ancho, recortar limpiamente
     if tw > W - 120:
         tit_up = tit_up[:24] + "..."
         bb_t = draw.textbbox((0, 0), tit_up, font=font_tit_usar)
@@ -346,17 +352,15 @@ def _generar_one_sheet_propuesta_pil(item, marca_activa):
 
     tx = (W - tw) // 2
     ty = 355
-    # Sombra sutil detrás del título
     draw.text((tx + 4, ty + 4), tit_up, fill="#050608", font=font_tit_usar)
     draw.text((tx, ty), tit_up, fill="#FFFFFF", font=font_tit_usar)
 
-    # Subtítulo editorial caligráfico debajo del título principal
     sub_italic = categoria_raw
     bb_s = draw.textbbox((0, 0), sub_italic, font=f_script)
     sw = bb_s[2] - bb_s[0]
     draw.text(((W - sw) // 2, ty + 108), sub_italic, fill="#E2E8F0", font=f_script)
 
-    # 4. DESTELLOS DE 4 PUNTAS (#10f5d2 y dorado suave)
+    # 4. DESTELLOS DE 4 PUNTAS
     _dibujar_estrella_4puntas(draw, W // 2, 235, 22, "#10f5d2")
     _dibujar_estrella_4puntas(draw, 355, 535, 20, "#D9E86D")
     _dibujar_estrella_4puntas(draw, 1245, 535, 20, "#D9E86D")
@@ -369,13 +373,11 @@ def _generar_one_sheet_propuesta_pil(item, marca_activa):
     draw.rounded_rectangle([px0, 748, px0 + pw_pill, 790], radius=21, outline="#10f5d2", width=2)
     draw.text((px0 + 24, 760), pill_txt, fill="#10f5d2", font=f_pill)
 
-    # Pie con resumen de la propuesta (cuando sí hubo imágenes en los paneles)
     if imgs_cargadas:
         resumen_pie = (notas_raw[:135] + "...") if len(notas_raw) > 135 else notas_raw
         bb_r = draw.textbbox((0, 0), resumen_pie, font=f_small)
         draw.text(((W - (bb_r[2] - bb_r[0])) // 2, 845), resumen_pie, fill="#94A3B8", font=f_small)
 
-    # Flecha blanca inferior derecha
     ax, ay = W - 115, 770
     draw.line([(ax - 24, ay), (ax + 24, ay)], fill="#FFFFFF", width=6)
     draw.line([(ax + 6, ay - 16), (ax + 24, ay)], fill="#FFFFFF", width=6)
@@ -743,7 +745,8 @@ def _fecha_a_mes_etiqueta(fecha_str):
         mes_n = int(m_lat.group(1))
         anio = m_lat.group(2)
         return f"{MESES_NUM_A_ES.get(mes_n, 'GENERAL')} {anio}"
-    return "GENERAL 2026"
+    ahora = datetime.now()
+    return f"{MESES_NUM_A_ES[ahora.month]} {ahora.year}"
 
 
 def _obtener_publicaciones_candidatas(db, marca_activa):
@@ -799,7 +802,6 @@ def render():
     marca_activa = db.get("marca_activa", "General")
     api_key = _obtener_api_key(db)
 
-    # Estética consistente con los demás módulos (dark + bordes turquesa #10f5d2) + estilo carpeta/folder
     st.markdown(
         """
         <style>
@@ -857,7 +859,9 @@ def render():
 
     meses_ordenados = sorted(list(todos_meses_set), key=_clave_orden_mes)
 
-    # Cajón mensual tipo Folder / Carpeta
+    if "almacen_mes_selector" in st.session_state and st.session_state["almacen_mes_selector"] not in meses_ordenados:
+        st.session_state["almacen_mes_selector"] = meses_ordenados[-1]
+
     c_mes1, c_mes2 = st.columns([2.5, 1.5])
     mes_activo = c_mes1.selectbox(
         "📂 Selecciona el Cajón Mensual del Archivero:",
@@ -895,7 +899,7 @@ def render():
         datos_mes = consolidado_meses.get(mes_activo, {})
 
         if not datos_mes:
-            st.info(f"Aún no hay métricas guardadas para **{mes_activo}**. Ve al Módulo 5 (Dashboards) y guarda o sincroniza los reportes de este mes.")
+            st.info(f"Aún no hay métricas guardadas para **{mes_activo}**. Guarda o sincroniza los reportes de este mes para visualizar el consolidado.")
         else:
             tot_inv_global = sum(m["costos"].get("Inversion", 0) for m in datos_mes.values())
             tot_leads_global = sum(int(m["embudo"].get("Resultados (WhatsApp)", 0)) for m in datos_mes.values())
@@ -982,7 +986,7 @@ def render():
 
         if col_cur2.button("✨ Seleccionar Mejores Artes con IA", type="primary", use_container_width=True, key=f"btn_curar_{marca_activa}"):
             if not candidatas:
-                st.warning("No se encontraron publicaciones para esta marca en el Módulo 3.")
+                st.warning("No se encontraron publicaciones para esta marca en el calendario.")
             elif not api_key:
                 con_media = [c for c in candidatas if c.get("media")]
                 seleccion = (con_media + candidatas)[:5]
@@ -999,7 +1003,7 @@ def render():
                             for c in candidatas[:25]
                         ])
                         prompt_cur = f"""
-                        Eres Director Creativo de una agencia de marketing y publicidad en México.
+                        Eres Director Creativo de una agencia de marketing y publicidad.
                         Analiza estas piezas de la marca '{marca_activa}' y selecciona las 5 más vistosas, creativas y llamativas para mostrar en un portafolio.
 
                         Publicaciones:
@@ -1012,12 +1016,13 @@ def render():
                         """
                         client = genai.Client(api_key=api_key)
                         resp = client.models.generate_content(model="gemini-2.5-flash", contents=prompt_cur)
-                        txt_json = resp.text.strip().replace("```json", "").replace("```", "").strip()
-                        elegidos_ia = json.loads(txt_json)
+                        elegidos_ia = _extraer_json_array_ia(resp.text)
 
                         mapa_cand = {c["id"]: c for c in candidatas}
                         top5_final = []
                         for item_ia in elegidos_ia[:5]:
+                            if not isinstance(item_ia, dict):
+                                continue
                             pid = str(item_ia.get("id", ""))
                             if pid in mapa_cand:
                                 copia = dict(mapa_cand[pid])
@@ -1034,7 +1039,6 @@ def render():
                 except Exception as e:
                     st.error(f"No se pudo completar la selección IA: {e}")
 
-        # Selector manual rápido para elegir artes específicos
         if candidatas:
             with st.expander("🎨 Elegir artes manualmente de la lista", expanded=False):
                 opciones_manual = {f"{c['id']} — {c['copy'][:65]}...": c for c in candidatas}
@@ -1093,7 +1097,7 @@ def render():
                     st.markdown(f"**{ev['nombre']}** — `{ev.get('etapa', '')}`")
                     st.caption(f"📅 {ev.get('fecha_inicio')} al {ev.get('fecha_fin')} • 🎯 Meta: **{ev.get('ventas_proyectadas', 0)} unidades** • Objetivo: {ev.get('objetivo', '')}")
         else:
-            st.caption(f"No hay eventos previos registrados para {marca_activa} en el Módulo 4.")
+            st.caption(f"No hay eventos previos registrados para {marca_activa}.")
 
         st.markdown("---")
         st.markdown("#### 💡 Generador IA: Ideas de Eventos, Activaciones e Inspiración BTL")
@@ -1101,18 +1105,18 @@ def render():
 
         zona_prosp = st.text_input(
             "Zona o enfoque de inspiración:",
-            value="CDMX y Estado de México (Plazas comerciales, corredores corporativos y activaciones BTL)",
+            value="Plazas comerciales, corredores corporativos y activaciones BTL",
             key=f"zona_prosp_{marca_activa}",
         )
 
         if st.button(f"✨ Generar Ideas de Eventos e Inspiración para {marca_activa}", type="primary", key=f"btn_prosp_{marca_activa}"):
             if not api_key:
-                st.warning("Configura tu token `GEMINI_API_KEY` en la barra lateral.")
+                st.warning("Configura tu token `GEMINI_API_KEY` para usar el generador IA.")
             else:
                 try:
                     with st.spinner("Creando conceptos de eventos, activaciones e inspiración..."):
                         prompt_insp = f"""
-                        Actúa como Director Creativo y de Experiencias BTL en México para la marca: **{marca_activa}**.
+                        Actúa como Director Creativo y de Experiencias BTL para la marca: **{marca_activa}**.
                         Zona / contexto: {zona_prosp}.
 
                         Genera dos secciones estructuradas:
@@ -1178,7 +1182,7 @@ def render():
             notas_bov = st.text_area(
                 "Concepto / Resumen de la propuesta (aparecerá en la presentación de 1 hoja):",
                 height=80,
-                placeholder="Ej. Desarrollo de identidad visual, campaña en Meta Ads y activación en punto de venta para incrementar posicionamiento y cierre comercial.",
+                placeholder="Ej. Desarrollo de identidad visual, campaña en pauta digital y activación en punto de venta para incrementar posicionamiento y cierre comercial.",
             )
 
             if st.button("💾 Guardar en Propuestas / Portafolio", type="primary"):
@@ -1212,6 +1216,7 @@ def render():
                         "notas": notas_bov.strip(),
                         "fecha_registro": datetime.now().strftime("%d/%m/%Y"),
                     })
+                    st.session_state["almacen_mes_selector"] = mes_item
                     guardar_datos(db)
                     st.success(f"Propuesta '{tit_item.strip()}' archivada en {mes_item} con su presentación de 1 hoja lista.")
                     st.rerun()
@@ -1267,7 +1272,6 @@ def render():
                         guardar_datos(db)
                         st.rerun()
 
-                    # LÁMINA EDITORIAL DE 1 HOJA (ONE-SHEET BRIEF)
                     one_sheet_img = _generar_one_sheet_propuesta_pil(it, marca_activa)
                     st.image(one_sheet_img, caption=f"Presentación Ejecutiva (1 Hoja) — {it['titulo']}", use_container_width=True)
 
